@@ -171,6 +171,8 @@ NSString* PageAddress(CefRefPtr<CefBrowser> browser) {
   return frame ? ([NSString stringWithUTF8String:frame->GetURL().ToString().c_str()] ?: @"") : @"";
 }
 bool IsWebAddress(NSString* value) {
+  // nil or a non-string (an absent JSON field, a page with no record yet) is not an address; NSURLComponents throws on nil.
+  if (![value isKindOfClass:NSString.class] || !value.length) return false;
   NSString* scheme = [NSURLComponents componentsWithString:value].scheme.lowercaseString;
   return [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
 }

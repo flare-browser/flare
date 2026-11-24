@@ -41,4 +41,5 @@ func runEmptyWindowTests() {
     check(native.contains("std::string address = start ? start : \"about:blank\";"), "newtab: with no start page yet (launch), the tab goes blank rather than showing Chromium's landing page")
     check(!native.contains("performWindowDragWithEvent") && !sidebar.contains("performDrag(with") && !ewSource("shell/TopStripView.swift").contains("performDrag(with")
           && ewSource("shell/PanelKit.swift").contains("func flareDrag(with"), "window drag: every drag area tracks the pointer itself instead of asking the system, so a frameless window moves")
+    check(native.contains("if (![value isKindOfClass:NSString.class] || !value.length) return false;"), "IsWebAddress refuses nil before NSURLComponents (a command-bar new tab with no address yet crashed)")
 }
