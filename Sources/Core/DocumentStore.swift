@@ -41,6 +41,9 @@ final class DocumentStore<Document: VersionedDocument> {
     let directory: URL
     var fileURL: URL { directory.appendingPathComponent(Document.fileName) }
 
+    /// File signature after our last successful write; nil forces the preserve check on the next save.
+    private var lastWritten: StoreFiles.Signature?
+
     init(directory: URL) { self.directory = directory }
 
     private static func classify(_ data: Data) -> Result<Document, FailureReason> {
@@ -70,7 +73,8 @@ final class DocumentStore<Document: VersionedDocument> {
     @discardableResult
     func save(_ document: Document) throws -> URL? {
         var preserved: URL?
-        if FileManager.default.fileExists(atPath: fileURL.path) {
+        if FileManager.default.fileExists(atPath: fileURL.path), StoreFiles.signature(of: fileURL) != lastWritten {
+            lastWritten = nil
             let bytes = try Data(contentsOf: fileURL)
             let raw = try? FlareJSON.decoder().decode(Document.self, from: bytes)
             let needsPreservation: Bool
@@ -83,7 +87,9 @@ final class DocumentStore<Document: VersionedDocument> {
                 preserved = try StoreFiles.preserve(fileURL, as: "\(stem).preserved-\(StoreFiles.timestamp()).json")
             }
         }
+        lastWritten = nil
         try StoreFiles.write(try FlareJSON.encoder().encode(document.sanitized()), to: fileURL)
+        lastWritten = StoreFiles.signature(of: fileURL)
         return preserved
     }
 }

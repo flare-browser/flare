@@ -1602,7 +1602,7 @@ MainActor.assumeIsolated { runPeekCardRevealTopTests() }
 MainActor.assumeIsolated { runPageCardOverlayTests() }
 runBrowserMigrationTests(root: root)
 MainActor.assumeIsolated { runSpaceShareTests() }
-MainActor.assumeIsolated { runChromiumFaviconRulesTests(root: root) }
+MainActor.assumeIsolated { runChromiumFaviconRulesTests(root: root); runChromiumPerformanceSourceTests() }
 MainActor.assumeIsolated { runFaviconRowSelectionTests() }
 MainActor.assumeIsolated { runLibraryStartPageTests() }
 MainActor.assumeIsolated { runSidebarTabsUXTests() }

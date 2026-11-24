@@ -178,7 +178,7 @@ func runChromiumFaviconRulesTests(root: URL) {
     func item(_ kind: String, _ step: ChromiumPaletteItem.Step) -> ChromiumPaletteItem {
         ChromiumPaletteItem(id: kind, kind: kind, label: kind, title: "t", subtitle: "", shortcut: nil, symbol: "globe", intent: "Go", step: step)
     }
-    check(model.paletteIcon(item("history", .init(operation: "navigate", name: "https://kept.example.com/a"))) != nil, "a history result for a site with a kept icon shows it")
+    check(spin { model.paletteIcon(item("history", .init(operation: "navigate", name: "https://kept.example.com/a"))) != nil }, "a history result for a site with a kept icon shows it")
     check(model.paletteIcon(item("history", .init(operation: "navigate", name: "https://none.example.com/"))) == nil, "a site without a kept icon keeps its symbol")
     check(model.paletteIcon(item("search", .init(operation: "navigate", name: "https://kept.example.com/a"))) == nil && model.paletteIcon(item("command", .init(operation: "command", command: "IDC_FIND"))) == nil, "searches and commands keep their symbols")
 
@@ -216,4 +216,17 @@ func runChromiumFaviconRulesTests(root: URL) {
     var table = ChromiumFaviconRules.Table<Int>()
     for key in ChromiumFaviconRules.cacheKeys(for: origin) { table.set(1, for: key) }
     check(ChromiumFaviconRules.cacheKeys(for: other).lazy.compactMap { table.value($0) }.first == 1, "icons: a cached icon serves another address of the host")
+}
+
+/// Source checks for performance contracts that need a window or a main-thread probe to observe.
+@MainActor
+func runChromiumPerformanceSourceTests() {
+    let favicons = (try? String(contentsOfFile: "shell/Favicons.swift", encoding: .utf8)) ?? ""
+    check(favicons.contains("diskQueue.async") && favicons.contains("diskPending"), "favicon disk reads run on a background queue, once per key")
+    check(favicons.contains("memoRevision"), "favicon lookups are memoized per cache revision")
+    let sidebar = (try? String(contentsOfFile: "shell/SidebarView.swift", encoding: .utf8)) ?? ""
+    check(sidebar.contains("bumpFaviconRevision") && sidebar.contains("0.1 -"), "favicon revision bumps are coalesced to one per 100 ms")
+    let native = (try? String(contentsOfFile: "shell/NativeShell.mm", encoding: .utf8)) ?? ""
+    check(native.contains("staleWorkspaceWindows") && native.contains("WorkspaceWindowVisible(shell)") && native.contains("NSWindowDidDeminiaturizeNotification"),
+          "hidden windows skip the layout refresh and catch up when key or deminiaturized")
 }

@@ -258,6 +258,23 @@ final class ChromiumSidebarModel: ObservableObject {
     let gesture = WorkspaceSwipeModel()
     /// Bumped when a site icon arrives, so rows that read `favicon(_:)` redraw.
     @Published var faviconRevision = 0
+    private var lastFaviconBump = Date.distantPast
+    private var faviconBumpScheduled = false
+    /// At most one `faviconRevision` change per 100 ms: the first is immediate, the rest collapse into one trailing bump.
+    func bumpFaviconRevision() {
+        let wait = 0.1 - Date().timeIntervalSince(lastFaviconBump)
+        if wait <= 0 { lastFaviconBump = Date(); faviconRevision += 1; return }
+        guard !faviconBumpScheduled else { return }
+        faviconBumpScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.faviconBumpScheduled = false
+                self.lastFaviconBump = Date()
+                self.faviconRevision += 1
+            }
+        }
+    }
     private nonisolated(unsafe) var faviconObserver: NSObjectProtocol?
     private nonisolated(unsafe) var deactivateObserver: NSObjectProtocol?
     deinit {
@@ -292,7 +309,7 @@ final class ChromiumSidebarModel: ObservableObject {
             MainActor.assumeIsolated { self?.appDeactivated() }
         }
         faviconObserver = NotificationCenter.default.addObserver(forName: ChromiumFavicons.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.faviconRevision += 1 }
+            MainActor.assumeIsolated { self?.bumpFaviconRevision() }
         }
         // The Chromium window stacks up to three toasts; the WebKit app keeps one at a time.
         feedback.stackLimit = 3

@@ -27,6 +27,18 @@ func runPreservationTests(root: URL) {
     try! external.write(to: store.fileURL)
     let externalReport = try! store.save(oversized)
     check(externalReport.preservedOriginal.flatMap { try? Data(contentsOf: $0) } == external, "a later external unknown-version edit is preserved before writing")
+    // After a successful save the file is known-good: repeat saves go straight to the write, an external edit is noticed.
+    let quiet = SessionStore(directory: freshDirectory(root, "save-signature"))
+    try! quiet.save(oversized)
+    check(try! quiet.save(oversized).preservedOriginal == nil, "a repeat save of our own file preserves nothing")
+    let tampered = Data("{\"version\":999}".utf8)
+    try! tampered.write(to: quiet.fileURL)
+    check(try! quiet.save(oversized).preservedOriginal.flatMap { try? Data(contentsOf: $0) } == tampered, "an external edit after a save is preserved by the next save")
+    let documents = DocumentStore<HistoryLog>(directory: freshDirectory(root, "doc-signature"))
+    try! documents.save(HistoryLog())
+    check(try! documents.save(HistoryLog()) == nil, "a repeat document save preserves nothing")
+    try! tampered.write(to: documents.fileURL)
+    check(try! documents.save(HistoryLog()) != nil, "an external document edit is preserved by the next save")
 
     let unknownFields = Data("{\"version\":\(BrowserModel.currentVersion),\"selectedWorkspaceID\":\"\(ws.uuidString)\",\"workspaces\":[],\"favorites\":[],\"archive\":[],\"futureData\":42}".utf8)
     try! unknownFields.write(to: store.fileURL)

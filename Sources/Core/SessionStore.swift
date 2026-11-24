@@ -122,6 +122,8 @@ struct LegacySessionV3: Decodable {
 }
 
 final class SessionStore {
+    /// File signature after our last successful write; nil forces the preserve check on the next save.
+    private var lastWritten: StoreFiles.Signature?
     enum LoadResult: Equatable {
         case none
         case restored(BrowserModel)
@@ -199,7 +201,9 @@ final class SessionStore {
     @discardableResult
     func save(_ model: BrowserModel) throws -> SaveReport {
         var report = SaveReport()
-        if FileManager.default.fileExists(atPath: fileURL.path) {
+        // The preserve check runs once; later saves skip it while the file still matches what we last wrote.
+        if FileManager.default.fileExists(atPath: fileURL.path), StoreFiles.signature(of: fileURL) != lastWritten {
+            lastWritten = nil
             let existingBytes = try Data(contentsOf: fileURL)
             switch Self.classify(existingBytes) {
             case .current:
@@ -213,7 +217,9 @@ final class SessionStore {
             case .unreadable: report.preservedOriginal = try StoreFiles.preserve(fileURL, as: "session.preserved-\(StoreFiles.timestamp()).json")
             }
         }
+        lastWritten = nil
         try StoreFiles.write(try FlareJSON.encoder().encode(model.sanitized()), to: fileURL)
+        lastWritten = StoreFiles.signature(of: fileURL)
         return report
     }
 }

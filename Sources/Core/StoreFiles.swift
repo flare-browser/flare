@@ -45,6 +45,15 @@ enum StoreFiles {
         }
     }
 
+    /// Cheap external-change detector: modification date and size of `file`, or nil when it cannot be read.
+    struct Signature: Equatable { let modified: Date; let size: Int }
+
+    static func signature(of file: URL) -> Signature? {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: file.path),
+              let m = a[.modificationDate] as? Date, let n = a[.size] as? NSNumber else { return nil }
+        return Signature(modified: m, size: n.intValue)
+    }
+
     static func timestamp() -> String {
         ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
     }

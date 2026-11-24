@@ -16,6 +16,13 @@ final class ChromiumFavicons {
     private var regular = ChromiumFaviconRules.Table<NSImage>()
     private var priv = ChromiumFaviconRules.Table<NSImage>()
     private var diskMisses = Set<String>()
+    /// Origins whose disk lookup is running on the background queue; a key is never loaded twice at once.
+    private var diskPending = Set<String>()
+    private static let diskQueue = DispatchQueue(label: "flare.favicon.disk", qos: .utility)
+    /// Bumped whenever a memory table changes; `memo` answers are valid only for the revision they were made in.
+    private var revision = 0
+    private var memoRevision = 0
+    private var memo: [String: NSImage] = [:]
     private var ledger = ChromiumFaviconRules.Ledger()
     private var tasks: [Int: Task<Void, Never>] = [:]
     /// Posted after an icon was published; sidebars redraw their rows.
@@ -31,6 +38,7 @@ final class ChromiumFavicons {
         guard disk == nil else { return }
         disk = FaviconDiskStore(directory: directory.appendingPathComponent("Favicons", isDirectory: true))
         diskMisses.removeAll()
+        revision += 1
     }
 
     /// The page in browser `browser` reported these icon addresses (possibly none, which still tries `/favicon.ico`).
@@ -55,6 +63,7 @@ final class ChromiumFavicons {
             }
             self.ledger.finished(browser: browser, loaded: true)
             let image = ChromiumFaviconRules.sidebarImage(icon.image)
+            self.revision += 1
             if isPrivate { for key in ChromiumFaviconRules.cacheKeys(for: origin) { self.priv.set(image, for: key) } }
             else {
                 for key in ChromiumFaviconRules.cacheKeys(for: origin) { self.regular.set(image, for: key) }
@@ -75,16 +84,39 @@ final class ChromiumFavicons {
     /// private windows.
     func image(for address: String?, isPrivate: Bool) -> NSImage? {
         guard let address, let origin = WebOrigin(url: URL(string: address)) else { return nil }
+        if memoRevision != revision { memo.removeAll(); memoRevision = revision }
+        let memoKey = (isPrivate ? "p|" : "r|") + address
+        if let hit = memo[memoKey] { return hit }
         let keys = ChromiumFaviconRules.cacheKeys(for: origin)
-        if isPrivate { return keys.lazy.compactMap { self.priv.value($0) }.first }
-        if let image = keys.lazy.compactMap({ self.regular.value($0) }).first { return image }
+        if isPrivate {
+            let found = keys.lazy.compactMap { self.priv.value($0) }.first
+            if let found { memo[memoKey] = found }
+            return found
+        }
+        if let image = keys.lazy.compactMap({ self.regular.value($0) }).first { memo[memoKey] = image; return image }
         let key = origin.description
-        guard let disk, !diskMisses.contains(key) else { return nil }
-        // The exact origin first, then the same site's other schemes and `www.` forms.
-        guard let stored = ([origin] + ChromiumFaviconRules.siblingOrigins(of: origin)).lazy.compactMap({ disk.image(for: $0) }).first else { diskMisses.insert(key); return nil }
-        let image = ChromiumFaviconRules.sidebarImage(stored)
-        for key in keys { regular.set(image, for: key) }
-        return image
+        guard let disk, !diskMisses.contains(key), !diskPending.contains(key) else { return nil }
+        // Disk reads never run during view evaluation: load off the main thread, publish when done.
+        diskPending.insert(key)
+        let candidates = [origin] + ChromiumFaviconRules.siblingOrigins(of: origin)
+        nonisolated(unsafe) let store = disk
+        Self.diskQueue.async { [weak self] in
+            // The exact origin first, then the same site's other schemes and `www.` forms.
+            let stored = candidates.lazy.compactMap { store.image(for: $0) }.first
+            let image = stored.map { ChromiumFaviconRules.sidebarImage($0) }
+            nonisolated(unsafe) let result = image
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.diskPending.remove(key)
+                    guard let result else { self.diskMisses.insert(key); return }
+                    self.revision += 1
+                    for key in keys { self.regular.set(result, for: key) }
+                    NotificationCenter.default.post(name: Self.didChange, object: self)
+                }
+            }
+        }
+        return nil
     }
 
     /// The kept icon of a page's site as a `data:` address for the start page: cached files only, never a request.

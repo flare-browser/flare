@@ -68,7 +68,7 @@ func runChromiumFaviconTests(root: URL) {
     check(a.paths == ["/icon.png"], "only the declared icon was requested")
     check(files(in: diskDirectory).count == 1, "a regular window stores the icon on disk")
     let restarted = ChromiumFavicons(disk: FaviconDiskStore(directory: diskDirectory))
-    check(isColor(restarted.image(for: regularPage, isPrivate: false), red: true), "a restarted app shows the stored icon before the page loads")
+    check(spin { restarted.image(for: regularPage, isPrivate: false) != nil } && isColor(restarted.image(for: regularPage, isPrivate: false), red: true), "a restarted app shows the stored icon before the page loads")
     check(restarted.image(for: "http://127.0.0.1:\(b.port)/", isPrivate: false) == nil, "another origin has no stored icon")
 
     // No declaration: the same-origin /favicon.ico is tried, as in the WebKit app.

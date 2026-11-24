@@ -2967,13 +2967,35 @@ bool active = false;
 bool reconciliationScheduled = false;
 NSValue* Key(NSWindow* window) { return [NSValue valueWithNonretainedObject:window]; }
 bool workspaceRefreshScheduled = false;
+// Windows whose layout snapshot was skipped while hidden or minimized; they refresh when shown, key or deminiaturized.
+NSMutableSet<NSValue*>* staleWorkspaceWindows;
+bool WorkspaceWindowVisible(FlareNativeShell* shell) {
+  NSWindow* window = shell.window;
+  return window && window.isVisible && !window.isMiniaturized;
+}
+void RefreshWorkspaceIfStale(NSWindow* window) {
+  NSValue* key = Key(window);
+  if (!window || ![staleWorkspaceWindows containsObject:key]) return;
+  FlareNativeShell* shell = shells[key];
+  if (!shell || !WorkspaceWindowVisible(shell)) return;
+  [staleWorkspaceWindows removeObject:key];
+  [shell refreshWorkspace];
+}
 void ScheduleWorkspaceRefresh() {
   if (!active || workspaceRefreshScheduled || !layoutConnection) return;
   workspaceRefreshScheduled = true;
   dispatch_async(dispatch_get_main_queue(), ^{
     workspaceRefreshScheduled = false;
     if (!active || !layoutConnection) return;
-    for (FlareNativeShell* shell in shells.allValues) { [shell reconcileMissingPages]; [shell refreshWorkspace]; [shell reconcileNativeSplits]; [shell restoreRequestedSplit]; [shell reconcilePendingSplit]; }
+    if (!staleWorkspaceWindows) staleWorkspaceWindows = [NSMutableSet set];
+    for (NSValue* key in shells.allKeys) {
+      FlareNativeShell* shell = shells[key];
+      if (!shell) continue;
+      [shell reconcileMissingPages];
+      if (WorkspaceWindowVisible(shell)) { [staleWorkspaceWindows removeObject:key]; [shell refreshWorkspace]; }
+      else [staleWorkspaceWindows addObject:key];
+      [shell reconcileNativeSplits]; [shell restoreRequestedSplit]; [shell reconcilePendingSplit];
+    }
   });
 }
 void ObserveNativeTransfers() {
@@ -3034,6 +3056,10 @@ void ObserveNativeTransfers() {
       });
     }];
     [observations addObject:token];
+  }
+  for (NSNotificationName name in @[NSWindowDidBecomeKeyNotification, NSWindowDidDeminiaturizeNotification]) {
+    [observations addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+      usingBlock:^(NSNotification* notification) { if ([notification.object isKindOfClass:NSWindow.class]) RefreshWorkspaceIfStale(notification.object); }]];
   }
   // Moving a window changes the screen rectangle of the popup anchor but nothing else Flare reconciles.
   [observations addObject:[NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification object:nil queue:NSOperationQueue.mainQueue
