@@ -1,0 +1,50 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index fb9a4e399..d4e0efd80 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -958,4 +958,9 @@ patches = [
+     # Flare: an opaque caller origin asking IsUVPAA must not abort on a DCHECK.
+     'name': 'flare_webauthn_opaque_origin',
+   },
++  {
++    # Flare (--flare-tabbed-views): Chrome's SessionService neither records nor
++    # restores windows; Flare keeps its own window session.
++    'name': 'flare_no_session_restore',
++  },
+ ]
+diff --git a/patch/patches/flare_no_session_restore.patch b/patch/patches/flare_no_session_restore.patch
+new file mode 100644
+index 000000000..93136a65a
+--- /dev/null
++++ b/patch/patches/flare_no_session_restore.patch
+@@ -0,0 +1,30 @@
++diff --git chrome/browser/sessions/session_service.cc chrome/browser/sessions/session_service.cc
++--- chrome/browser/sessions/session_service.cc
+++++ chrome/browser/sessions/session_service.cc
++@@ -181,6 +181,11 @@
++ }
++ 
++ bool SessionService::ShouldRestore(BrowserWindowInterface* browser) {
+++  // Flare (--flare-tabbed-views) restores its own windows; Chrome's session restore
+++  // (a first window, New Window, a restart or crash) never runs.
+++  if (base::CommandLine::ForCurrentProcess()->HasSwitch("flare-tabbed-views")) {
+++    return false;
+++  }
++ #if BUILDFLAG(IS_CHROMEOS)
++   // Do not restore browser window in the kiosk session.
++   if (chromeos::IsKioskSession()) {
++diff --git chrome/browser/sessions/session_service_base.cc chrome/browser/sessions/session_service_base.cc
++--- chrome/browser/sessions/session_service_base.cc
+++++ chrome/browser/sessions/session_service_base.cc
++@@ -841,6 +841,11 @@
++ 
++ bool SessionServiceBase::ShouldTrackBrowser(
++     BrowserWindowInterface* browser) const {
+++  // Flare (--flare-tabbed-views) keeps its own window session; Chrome's would only
+++  // reopen stock Chrome windows, so no window is recorded.
+++  if (base::CommandLine::ForCurrentProcess()->HasSwitch("flare-tabbed-views")) {
+++    return false;
+++  }
++   if (browser->GetProfile() != profile()) {
++     return false;
++   }

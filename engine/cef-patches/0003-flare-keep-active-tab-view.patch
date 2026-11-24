@@ -1,0 +1,28 @@
+diff --git a/libcef/browser/views/browser_view_impl.cc b/libcef/browser/views/browser_view_impl.cc
+index d2713e126..01c060668 100644
+--- a/libcef/browser/views/browser_view_impl.cc
++++ b/libcef/browser/views/browser_view_impl.cc
+@@ -9,6 +9,7 @@
+ 
+ #include "cef/libcef/browser/browser_event_util.h"
+ #include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
+ #include "cef/libcef/browser/chrome/views/chrome_browser_view.h"
+ #include "cef/libcef/browser/context.h"
+ #include "cef/libcef/browser/request_context_impl.h"
+@@ -177,8 +178,13 @@ void CefBrowserViewImpl::WebContentsDestroyed(
+   // This will always be called before BrowserDestroyed().
+   DisassociateFromWidget();
+ 
+-  if (web_view()) {
+-    web_view()->SetWebContents(nullptr);
++  if (auto* view = web_view()) {
++    // With --flare-tabbed-views this BrowserView's Browser has other tabs, and with
++    // Chrome style web_view() is the window's active contents view: by now it may
++    // already show the tab Chrome activated in place of the closing one.
++    if (!cef::FlareTabbedViews() || view->web_contents() == web_contents) {
++      view->SetWebContents(nullptr);
++    }
+   }
+ }
+ 

@@ -1,0 +1,229 @@
+diff --git a/BUILD.gn b/BUILD.gn
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -563,6 +563,7 @@
+     "libcef/browser/chrome/chrome_browser_delegate.h",
+     "libcef/browser/chrome/flare_tabbed_views.h",
+     "libcef/browser/chrome/flare_extension_actions.cc",
++    "libcef/browser/chrome/flare_split_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.h",
+     "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc",
+diff --git a/libcef/browser/chrome/flare_split_actions.cc b/libcef/browser/chrome/flare_split_actions.cc
+new file mode 100644
+--- /dev/null
++++ b/libcef/browser/chrome/flare_split_actions.cc
+@@ -0,0 +1,213 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++//
++// Private Flare ABI. These exports operate on existing Chrome-style tabs only.
++// Call from a browser-process UI task, outside TabStripModel notifications.
++
++#include "base/auto_reset.h"
++#include "base/i18n/rtl.h"
++#include "base/memory/weak_ptr.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/split_tab_metrics.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/split_tabs/split_tab_visual_data.h"
++#include "components/tabs/public/split_tab_data.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++
++namespace {
++
++// Version-1 wire values. Keep these stable for Flare's NativeSplitBridge.
++enum Status {
++  kOk = 0,
++  kWrongThread = 1,
++  kUnsupported = 2,
++  kInvalidArgument = 3,
++  kUnavailable = 4,
++  kProfileMismatch = 5,
++  kWindowMismatch = 6,
++  kAlreadySplit = 7,
++  kPropertyMismatch = 8,
++  kBusy = 9,
++  kPostconditionFailed = 10,
++};
++
++bool split_in_progress = false;  // Accessed only on the CEF UI thread.
++
++struct Pair {
++  CefRefPtr<CefBrowserHostBase> target_host;
++  CefRefPtr<CefBrowserHostBase> source_host;
++  content::WebContents* target = nullptr;
++  content::WebContents* source = nullptr;
++  BrowserWindowInterface* owner = nullptr;
++  TabStripModel* model = nullptr;
++  int target_index = TabStripModel::kNoTab;
++  int source_index = TabStripModel::kNoTab;
++};
++
++Status ResolvePair(int target_id, int source_id, Pair& pair) {
++  pair.target_host = CefBrowserHostBase::GetBrowserForBrowserId(target_id);
++  pair.source_host = CefBrowserHostBase::GetBrowserForBrowserId(source_id);
++  if (!pair.target_host || !pair.source_host || !pair.target_host->IsValid() ||
++      !pair.source_host->IsValid()) {
++    return kUnavailable;
++  }
++  pair.target = pair.target_host->GetWebContents();
++  pair.source = pair.source_host->GetWebContents();
++  if (!pair.target || !pair.source || pair.target->IsBeingDestroyed() ||
++      pair.source->IsBeingDestroyed()) {
++    return kUnavailable;
++  }
++  if (pair.target == pair.source) {
++    return kInvalidArgument;
++  }
++  if (pair.target->GetBrowserContext() != pair.source->GetBrowserContext()) {
++    return kProfileMismatch;
++  }
++  auto* target_tab = tabs::TabInterface::MaybeGetFromContents(pair.target);
++  auto* source_tab = tabs::TabInterface::MaybeGetFromContents(pair.source);
++  if (!target_tab || !source_tab) {
++    return kUnavailable;
++  }
++  pair.owner = target_tab->GetBrowserWindowInterface();
++  auto* source_owner = source_tab->GetBrowserWindowInterface();
++  if (!pair.owner || !source_owner) {
++    return kUnavailable;
++  }
++  if (pair.owner->GetProfile() != source_owner->GetProfile()) {
++    return kProfileMismatch;
++  }
++  if (pair.owner != source_owner) {
++    return kWindowMismatch;
++  }
++  if (!pair.owner->IsNormalBrowser()) {
++    return kUnsupported;
++  }
++  pair.model = pair.owner->GetTabStripModel();
++  if (!pair.model || pair.model->closing_all()) {
++    return kUnavailable;
++  }
++  pair.target_index = pair.model->GetIndexOfWebContents(pair.target);
++  pair.source_index = pair.model->GetIndexOfWebContents(pair.source);
++  if (pair.target_index == TabStripModel::kNoTab ||
++      pair.source_index == TabStripModel::kNoTab ||
++      pair.target_index == pair.source_index) {
++    return kUnavailable;
++  }
++  return kOk;
++}
++
++bool IsJoined(const Pair& pair, split_tabs::SplitTabId split,
++              split_tabs::SplitTabLayout layout) {
++  if (pair.model->GetSplitForTab(pair.target_index) != split ||
++      pair.model->GetSplitForTab(pair.source_index) != split) {
++    return false;
++  }
++  auto* data = pair.model->GetSplitData(split);
++  if (!data || data->visual_data()->split_layout() != layout) {
++    return false;
++  }
++  const auto members = data->ListTabs();
++  return members.size() == 2 &&
++         ((members[0]->GetContents() == pair.target &&
++           members[1]->GetContents() == pair.source) ||
++          (members[0]->GetContents() == pair.source &&
++           members[1]->GetContents() == pair.target));
++}
++
++}  // namespace
++
++// A version of zero means that this process has not enabled Flare's tabbed host.
++extern "C" CEF_EXPORT int flare_split_api_version() {
++  CEF_REQUIRE_UIT_RETURN(0);
++  return cef::FlareTabbedViews() ? 1 : 0;
++}
++
++// direction: 0 right, 1 left, 2 top, 3 bottom, in physical screen space.
++// Success preserves both WebContents. Errors before mutation leave tabs alone.
++// kPostconditionFailed reports a changed state that needs reconciliation.
++extern "C" CEF_EXPORT int flare_split_join_v1(int target_id,
++                                           int source_id,
++                                           int direction) {
++  CEF_REQUIRE_UIT_RETURN(kWrongThread);
++  if (!cef::FlareTabbedViews()) {
++    return kUnsupported;
++  }
++  if (direction < 0 || direction > 3 || target_id == source_id) {
++    return kInvalidArgument;
++  }
++  if (split_in_progress) {
++    return kBusy;
++  }
++  base::AutoReset<bool> mutation_guard(&split_in_progress, true);
++  Pair pair;
++  if (auto status = ResolvePair(target_id, source_id, pair); status != kOk) {
++    return status;
++  }
++  auto* model = pair.model;
++  if (model->GetSplitForTab(pair.target_index) ||
++      model->GetSplitForTab(pair.source_index)) {
++    return kAlreadySplit;
++  }
++  // AddToNewSplit adopts the pivot's pin and group. Refuse implicit changes.
++  if (model->IsTabPinned(pair.target_index) !=
++          model->IsTabPinned(pair.source_index) ||
++      model->GetTabGroupForTab(pair.target_index) !=
++          model->GetTabGroupForTab(pair.source_index)) {
++    return kPropertyMismatch;
++  }
++
++  const auto target = pair.target->GetWeakPtr();
++  const auto source = pair.source->GetWeakPtr();
++  const auto owner = pair.owner->GetWeakPtr();
++  const bool horizontal = direction < 2;
++  const auto layout = horizontal ? split_tabs::SplitTabLayout::kSideBySide
++                                 : split_tabs::SplitTabLayout::kStacked;
++  // Views mirrors horizontal child bounds in RTL. Top and bottom do not flip.
++  const bool source_first =
++      (direction == 1 || direction == 2) !=
++      (horizontal && base::i18n::IsRTL());
++
++  // This changes collection membership, not WebContents ownership or navigation.
++  const auto split = model->AddToNewSplit(
++      {pair.target_index, pair.source_index},
++      split_tabs::SplitTabVisualData(layout, 0.5),
++      split_tabs::SplitTabCreatedSource::kDragAndDropTab);
++
++  // Every mutation can notify observers. Re-resolve IDs and weak identities
++  // before touching the model again, including after activation callbacks.
++  auto refresh = [&]() {
++    if (!target || !source || !owner ||
++        ResolvePair(target_id, source_id, pair) != kOk) {
++      return false;
++    }
++    return pair.target == target.get() && pair.source == source.get() &&
++           pair.owner == owner.get() && IsJoined(pair, split, layout);
++  };
++  if (!refresh()) {
++    return kPostconditionFailed;
++  }
++  auto* desired_first = source_first ? pair.source : pair.target;
++  if (pair.model->GetSplitData(split)->ListTabs()[0]->GetContents() !=
++      desired_first) {
++    pair.model->ReverseTabsInSplit(split);
++    if (!refresh()) {
++      return kPostconditionFailed;
++    }
++  }
++  pair.model->ActivateTabAt(pair.target_index);
++  if (!refresh()) {
++    return kPostconditionFailed;
++  }
++  desired_first = source_first ? pair.source : pair.target;
++  if (pair.model->GetSplitData(split)->ListTabs()[0]->GetContents() !=
++          desired_first ||
++      pair.model->GetActiveWebContents() != pair.target) {
++    return kPostconditionFailed;
++  }
++  return kOk;
++}

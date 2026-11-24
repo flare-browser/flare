@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest an enhancement, or missing feature.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to accomplish, and what is currently missing or difficult?
+    validations:
+      required: true
+  - type: textarea
+    id: proposed_solution
+    attributes:
+      label: Proposed behavior
+      description: Describe how Flare should behave. Describe the expected native interaction.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What other approaches or workarounds exist?
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Contributor agreement
+      options:
+        - label: I confirm this feature adheres to Flare's local-first, zero-telemetry principles.
+          required: true

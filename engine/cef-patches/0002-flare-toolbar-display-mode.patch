@@ -1,0 +1,43 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index 6f8b8d663..c42a34352 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -918,5 +918,10 @@ patches = [
+     # request context via CefPreferenceRegistrar::SetDefaultPreference.
+     # https://github.com/chromiumembedded/cef/issues/4276
+     'name': 'signin_allowed_4276',
+-  }
++  },
++  {
++    # Flare (--flare-tabbed-views): keep the normal toolbar mode in Flare's windows,
++    # whose tabbed layout requires it while Flare hides Chrome's own toolbar.
++    'name': 'flare_toolbar_display_mode',
++  },
+ ]
+diff --git a/patch/patches/flare_toolbar_display_mode.patch b/patch/patches/flare_toolbar_display_mode.patch
+new file mode 100644
+index 000000000..8028367e0
+--- /dev/null
++++ b/patch/patches/flare_toolbar_display_mode.patch
+@@ -0,0 +1,21 @@
++diff --git chrome/browser/ui/views/toolbar/toolbar_view.cc chrome/browser/ui/views/toolbar/toolbar_view.cc
++--- chrome/browser/ui/views/toolbar/toolbar_view.cc
+++++ chrome/browser/ui/views/toolbar/toolbar_view.cc
++@@ -207,6 +207,17 @@
++     return ToolbarView::DisplayMode::kNormal;
++   }
++ 
+++#if BUILDFLAG(ENABLE_CEF)
+++  // Flare hides Chrome's tab strip and toolbar in its own windows, which are still
+++  // normal tabbed Browsers; their tabbed layout expects the normal toolbar
+++  // (hidden there, because the toolbar feature is off). The switch is the one
+++  // read by cef/libcef/browser/chrome/flare_tabbed_views.h.
+++  if (base::CommandLine::ForCurrentProcess()->HasSwitch("flare-tabbed-views") &&
+++      browser->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+++    return ToolbarView::DisplayMode::kNormal;
+++  }
+++#endif
+++
++   return ToolbarView::DisplayMode::kLocation;
++ }
++ 

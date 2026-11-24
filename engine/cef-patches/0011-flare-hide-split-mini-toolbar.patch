@@ -1,0 +1,43 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -936,5 +936,9 @@
+   {
+     # Flare: native nested membership, BrowserView lifecycle and session ownership.
+     'name': 'flare_nested_live',
++  },
++  {
++    # Flare (--flare-tabbed-views): never show Chrome's split mini toolbar.
++    'name': 'flare_hide_split_mini_toolbar',
+   },
+ ]
+diff --git a/patch/patches/flare_hide_split_mini_toolbar.patch b/patch/patches/flare_hide_split_mini_toolbar.patch
+new file mode 100644
+--- /dev/null
++++ b/patch/patches/flare_hide_split_mini_toolbar.patch
+@@ -0,0 +1,25 @@
++diff --git chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc
++--- chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc
+++++ chrome/browser/ui/views/frame/multi_contents_view_mini_toolbar.cc
++@@ -6,6 +6,7 @@
++ 
++ #include <optional>
++ 
+++#include "base/command_line.h"
++ #include "base/functional/bind.h"
++ #include "base/metrics/user_metrics.h"
++ #include "base/metrics/user_metrics_action.h"
++@@ -161,7 +162,12 @@ void MultiContentsViewMiniToolbar::UpdateState(bool is_active,
++       ->SetInteriorMargin(is_active ? kActiveInteriorMargins
++                                     : kInactiveInteriorMargins);
++ 
++-  SetVisible(!is_highlighted);
+++  // Flare draws its own split controls (--flare-tabbed-views): never show Chrome's.
+++  // Visibility is only set here, so it stays hidden across active-pane,
+++  // resize and swap updates; a hidden view neither paints nor hit-tests.
+++  SetVisible(!is_highlighted &&
+++             !base::CommandLine::ForCurrentProcess()->HasSwitch(
+++                 "flare-tabbed-views"));
++ 
++   favicon_->SetVisible(!is_active);
++   domain_label_->SetVisible(!is_active);

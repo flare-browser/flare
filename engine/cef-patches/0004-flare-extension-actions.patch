@@ -1,0 +1,269 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index d91300463..d339fe6dc 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -562,6 +562,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/chrome_browser_delegate.cc",
+     "libcef/browser/chrome/chrome_browser_delegate.h",
+     "libcef/browser/chrome/flare_tabbed_views.h",
++    "libcef/browser/chrome/flare_extension_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.h",
+     "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc",
+diff --git a/libcef/browser/chrome/flare_extension_actions.cc b/libcef/browser/chrome/flare_extension_actions.cc
+new file mode 100644
+index 000000000..9db3322a6
+--- /dev/null
++++ b/libcef/browser/chrome/flare_extension_actions.cc
+@@ -0,0 +1,151 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++//
++// Flare (--flare-tabbed-views) hides Chrome's toolbar and draws extension action
++// buttons in its own page bar. These C functions, exported from the framework
++// for Flare alone, list the actions of a browser's window and run one with its
++// popup placed at Flare's button. They are not part of CEF's API. Call them on
++// the browser process UI thread.
++
++#include <algorithm>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/json/json_writer.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/extensions/browser_window_util.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/extensions/extensions_container.h"
++#include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
++#include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
++#include "chrome/browser/ui/views/extensions/extension_popup.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/gfx/codec/png_codec.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/image/image_skia.h"
++#include "ui/gfx/image/image_skia_rep.h"
++
++namespace {
++
++struct FlareActionTarget {
++  content::WebContents* contents = nullptr;
++  ExtensionsContainer* container = nullptr;
++  ToolbarActionsModel* model = nullptr;
++};
++
++FlareActionTarget TargetForBrowser(int browser_id) {
++  FlareActionTarget target;
++  if (!cef::FlareTabbedViews()) {
++    return target;
++  }
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents = host ? host->GetWebContents() : nullptr;
++  if (!contents) {
++    return target;
++  }
++  BrowserWindowInterface* browser =
++      extensions::browser_window_util::GetBrowserForTabContents(*contents);
++  if (!browser) {
++    return target;
++  }
++  target.contents = contents;
++  target.container = ExtensionsContainer::From(*browser);
++  target.model = ToolbarActionsModel::Get(
++      Profile::FromBrowserContext(contents->GetBrowserContext()));
++  return target;
++}
++
++template <typename Container>
++bool Has(const Container& items, const std::string& id) {
++  return std::ranges::find(items, id) != std::ranges::end(items);
++}
++
++char* CopyForFlare(const std::string& text) {
++  char* copy = static_cast<char*>(std::malloc(text.size() + 1));
++  if (copy) {
++    std::memcpy(copy, text.c_str(), text.size() + 1);
++  }
++  return copy;
++}
++
++}  // namespace
++
++// JSON: [{"id","name","title","enabled","pinned","icon"}] for the window of
++// `browser_id`, pinned actions first. `icon` is a base64 PNG at 2x of 16 pt,
++// with Chrome's badge drawn on it. Free the result with flare_extension_free().
++extern "C" CEF_EXPORT char* flare_extension_actions(int browser_id) {
++  CEF_REQUIRE_UIT_RETURN(nullptr);
++  base::ListValue list;
++  FlareActionTarget target = TargetForBrowser(browser_id);
++  if (target.container && target.model) {
++    const auto& pinned = target.model->pinned_action_ids();
++    std::vector<std::string> ids(pinned.begin(), pinned.end());
++    for (const auto& id : target.model->action_ids()) {
++      if (!Has(ids, id)) {
++        ids.push_back(id);
++      }
++    }
++    for (const auto& id : ids) {
++      ToolbarActionViewModel* action = target.container->GetActionForId(id);
++      if (!action) {
++        continue;
++      }
++      base::DictValue item;
++      item.Set("id", id);
++      item.Set("name", base::UTF16ToUTF8(action->GetActionName()));
++      item.Set("title",
++               base::UTF16ToUTF8(action->GetActionTitle(target.contents)));
++      item.Set("enabled", action->IsEnabled(target.contents));
++      item.Set("pinned", Has(pinned, id));
++      ui::ImageModel icon = action->GetIcon(target.contents, gfx::Size(16, 16));
++      if (icon.IsImage()) {
++        const gfx::ImageSkia image = icon.GetImage().AsImageSkia();
++        const gfx::ImageSkiaRep& rep = image.GetRepresentation(2.0f);
++        if (!rep.is_null()) {
++          if (auto png = gfx::PNGCodec::EncodeBGRASkBitmap(
++                  rep.GetBitmap(), /*discard_transparency=*/false)) {
++            item.Set("icon", base::Base64Encode(*png));
++          }
++        }
++      }
++      list.Append(std::move(item));
++    }
++  }
++  return CopyForFlare(base::WriteJson(list).value_or("[]"));
++}
++
++extern "C" CEF_EXPORT void flare_extension_free(char* text) {
++  std::free(text);
++}
++
++// Runs the action `id` as a click on its toolbar button would; a popup is
++// placed at the screen rectangle (top-left origin, DIP). Returns 1 when the
++// action exists.
++extern "C" CEF_EXPORT int flare_extension_action_run(int browser_id,
++                                                   const char* id,
++                                                   int x,
++                                                   int y,
++                                                   int width,
++                                                   int height) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  FlareActionTarget target = TargetForBrowser(browser_id);
++  if (!id || !target.container) {
++    return 0;
++  }
++  ToolbarActionViewModel* action = target.container->GetActionForId(id);
++  if (!action) {
++    return 0;
++  }
++  ExtensionPopup::SetFlareAnchorRect(gfx::Rect(x, y, width, height));
++  action->ExecuteUserAction(
++      ToolbarActionViewModel::InvocationSource::kToolbarButton);
++  return 1;
++}
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index c42a34352..abf7c94cc 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -924,4 +924,9 @@ patches = [
+     # whose tabbed layout requires it while Flare hides Chrome's own toolbar.
+     'name': 'flare_toolbar_display_mode',
+   },
++  {
++    # Flare (--flare-tabbed-views): place an extension popup at Flare's own extension
++    # button (libcef/browser/chrome/flare_extension_actions.cc).
++    'name': 'flare_extension_popup_anchor',
++  },
+ ]
+diff --git a/patch/patches/flare_extension_popup_anchor.patch b/patch/patches/flare_extension_popup_anchor.patch
+new file mode 100644
+index 000000000..7e632ad79
+--- /dev/null
++++ b/patch/patches/flare_extension_popup_anchor.patch
+@@ -0,0 +1,80 @@
++diff --git chrome/browser/ui/views/extensions/extension_popup.h chrome/browser/ui/views/extensions/extension_popup.h
++--- chrome/browser/ui/views/extensions/extension_popup.h
+++++ chrome/browser/ui/views/extensions/extension_popup.h
++@@ -8,6 +8,7 @@
++ #include "base/functional/callback.h"
++ #include "base/memory/raw_ptr.h"
++ #include "base/scoped_observation.h"
+++#include <optional>
++ #include "chrome/browser/ui/extensions/extension_popup_types.h"
++ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++@@ -71,6 +72,12 @@
++   ExtensionPopup& operator=(const ExtensionPopup&) = delete;
++   ~ExtensionPopup() override;
++ 
+++  // Flare (--flare-tabbed-views): the next popup, shown within a few seconds, is
+++  // placed at `screen_rect` (Flare's own extension button) instead of Chrome's
+++  // hidden toolbar button.
+++  static void SetFlareAnchorRect(const gfx::Rect& screen_rect);
+++  gfx::Rect GetAnchorRect() const override;
+++
++   extensions::ExtensionViewHost* host() const { return host_.get(); }
++ 
++   // views::BubbleDialogDelegateView:
++@@ -138,6 +145,7 @@
++   void HandleCloseExtensionHost(extensions::ExtensionHost* host);
++ 
++   raw_ptr<BrowserWindowInterface> browser_;
+++  std::optional<gfx::Rect> flare_anchor_rect_;
++ 
++   // The contained host for the view.
++   std::unique_ptr<extensions::ExtensionViewHost> host_;
++diff --git chrome/browser/ui/views/extensions/extension_popup.cc chrome/browser/ui/views/extensions/extension_popup.cc
++--- chrome/browser/ui/views/extensions/extension_popup.cc
+++++ chrome/browser/ui/views/extensions/extension_popup.cc
++@@ -8,6 +8,7 @@
++ #include "base/functional/bind.h"
++ #include "base/memory/raw_ptr.h"
++ #include "base/task/single_thread_task_runner.h"
+++#include "base/time/time.h"
++ #include "chrome/browser/devtools/devtools_window.h"
++ #include "chrome/browser/extensions/extension_view_host.h"
++ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++@@ -56,6 +57,24 @@
++ }
++ 
++ // static
+++namespace {
+++// Flare's anchor for the next popup, and when it was set.
+++std::optional<std::pair<gfx::Rect, base::TimeTicks>>& FlarePendingAnchor() {
+++  static std::optional<std::pair<gfx::Rect, base::TimeTicks>> pending;
+++  return pending;
+++}
+++}  // namespace
+++
+++// static
+++void ExtensionPopup::SetFlareAnchorRect(const gfx::Rect& screen_rect) {
+++  FlarePendingAnchor() = std::make_pair(screen_rect, base::TimeTicks::Now());
+++}
+++
+++gfx::Rect ExtensionPopup::GetAnchorRect() const {
+++  return flare_anchor_rect_ ? *flare_anchor_rect_
+++                          : BubbleDialogDelegateView::GetAnchorRect();
+++}
+++
++ void ExtensionPopup::ShowPopup(
++     BrowserWindowInterface* browser,
++     std::unique_ptr<extensions::ExtensionViewHost> host,
++@@ -65,6 +84,11 @@
++     ShowPopupCallback callback) {
++   auto* popup = new ExtensionPopup(browser, std::move(host), anchor, arrow,
++                                    show_action, std::move(callback));
+++  if (auto& pending = FlarePendingAnchor();
+++      pending && base::TimeTicks::Now() - pending->second < base::Seconds(5)) {
+++    popup->flare_anchor_rect_ = pending->first;
+++  }
+++  FlarePendingAnchor().reset();
++   views::BubbleDialogDelegateView::CreateBubble(popup);
++ 
++   // Check that the preferred adjustment is set to mirror to match

@@ -1,0 +1,154 @@
+From 06bc2a9b2818476aee57668c27072f4cd88857ef Mon Sep 17 00:00:00 2001
+From: Flare contributors <contributors@flare.invalid>
+Date: Fri, 30 Oct 2026 23:04:45 +0530
+Subject: [PATCH] Flare: tabbed Views-hosted Chrome browsers behind
+ --flare-tabbed-views
+
+---
+ BUILD.gn                                      |  1 +
+ .../browser/chrome/chrome_browser_delegate.cc | 28 +++++++++++++++++--
+ .../browser/chrome/chrome_browser_delegate.h  |  3 ++
+ .../chrome/chrome_browser_host_impl.cc        |  4 ++-
+ libcef/browser/chrome/flare_tabbed_views.h      | 22 +++++++++++++++
+ 5 files changed, 55 insertions(+), 3 deletions(-)
+ create mode 100644 libcef/browser/chrome/flare_tabbed_views.h
+
+diff --git a/BUILD.gn b/BUILD.gn
+index dd0a558c..d9130046 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -561,6 +561,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/chrome_browser_context.h",
+     "libcef/browser/chrome/chrome_browser_delegate.cc",
+     "libcef/browser/chrome/chrome_browser_delegate.h",
++    "libcef/browser/chrome/flare_tabbed_views.h",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.h",
+     "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc",
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.cc b/libcef/browser/chrome/chrome_browser_delegate.cc
+index 3c4eead6..0658386c 100644
+--- a/libcef/browser/chrome/chrome_browser_delegate.cc
++++ b/libcef/browser/chrome/chrome_browser_delegate.cc
+@@ -13,6 +13,7 @@
+ #include "cef/libcef/browser/chrome/browser_util.h"
+ #include "cef/libcef/browser/chrome/chrome_browser_context.h"
+ #include "cef/libcef/browser/chrome/chrome_browser_host_impl.h"
++#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
+ #include "cef/libcef/browser/chrome/views/chrome_browser_view.h"
+ #include "cef/libcef/browser/chrome/views/chrome_child_window.h"
+ #include "cef/libcef/browser/devtools/devtools_window_runner.h"
+@@ -253,7 +254,17 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
+   // CreateDevToolsBrowser should have already created the browser host.
+   DCHECK(!is_devtools_popup || !opener_host_);
+ 
+-  auto platform_delegate = CefBrowserPlatformDelegate::Create(create_params_);
++  // The BrowserView belongs to the Browser's first tab. In a tabbed Flare window
++  // later tabs are hosted like tabs of a Chrome window: no BrowserView and no
++  // window info of their own.
++  CefBrowserCreateParams tab_params = create_params_;
++  if (cef::FlareTabbedViews() && first_tab_hosted_) {
++    tab_params.browser_view = nullptr;
++    tab_params.window_info.reset();
++  }
++  first_tab_hosted_ = true;
++
++  auto platform_delegate = CefBrowserPlatformDelegate::Create(tab_params);
+   CHECK(platform_delegate);
+ 
+   // Expect runtime style to match.
+@@ -261,7 +272,7 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
+ 
+   auto browser_info = CefBrowserInfoManager::GetInstance()->CreateBrowserInfo(
+       is_devtools_popup, platform_delegate->GetBrowserConfig(),
+-      create_params_.extra_info);
++      tab_params.extra_info);
+ 
+   auto request_context_impl =
+       CefRequestContextImpl::GetOrCreateForRequestContext(
+@@ -404,6 +415,19 @@ bool ChromeBrowserDelegate::SupportsFramelessPictureInPicture() const {
+ 
+ std::optional<bool> ChromeBrowserDelegate::SupportsWindowFeature(
+     int feature) const {
++  // A Flare window draws its own tab list and toolbar; Chrome's are hidden.
++  if (cef::FlareTabbedViews() && IsViewsHosted() &&
++      browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
++    switch (static_cast<WindowFeatureController::WindowFeature>(feature)) {
++      case WindowFeatureController::WindowFeature::kFeatureTabStrip:
++      case WindowFeatureController::WindowFeature::kFeatureToolbar:
++      case WindowFeatureController::WindowFeature::kFeatureLocationBar:
++      case WindowFeatureController::WindowFeature::kFeatureBookmarkBar:
++        return false;
++      default:
++        break;
++    }
++  }
+   // Override the default value from
+   // Browser::PictureInPictureBrowserSupportsWindowFeature.
+   if (static_cast<WindowFeatureController::WindowFeature>(feature) ==
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.h b/libcef/browser/chrome/chrome_browser_delegate.h
+index 639ecc82..d7cb6ba2 100644
+--- a/libcef/browser/chrome/chrome_browser_delegate.h
++++ b/libcef/browser/chrome/chrome_browser_delegate.h
+@@ -124,6 +124,9 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate {
+   const CefBrowserCreateParams create_params_;
+ 
+   std::optional<bool> show_status_bubble_;
++
++  // True once the Browser's first tab has a CEF host (see SetAsDelegate).
++  bool first_tab_hosted_ = false;
+   std::optional<SkRegion> draggable_region_;
+   mutable std::optional<bool> frameless_pip_;
+ };
+diff --git a/libcef/browser/chrome/chrome_browser_host_impl.cc b/libcef/browser/chrome/chrome_browser_host_impl.cc
+index 8f0c3140..414527a9 100644
+--- a/libcef/browser/chrome/chrome_browser_host_impl.cc
++++ b/libcef/browser/chrome/chrome_browser_host_impl.cc
+@@ -9,6 +9,7 @@
+ #include "cef/libcef/browser/browser_platform_delegate.h"
+ #include "cef/libcef/browser/chrome/browser_platform_delegate_chrome.h"
+ #include "cef/libcef/browser/chrome/browser_util.h"
++#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
+ #include "cef/libcef/browser/chrome/views/chrome_browser_view.h"
+ #include "cef/libcef/browser/chrome/views/chrome_browser_widget.h"
+ #include "cef/libcef/browser/thread_util.h"
+@@ -423,7 +424,8 @@ Browser* ChromeBrowserHostImpl::CreateBrowser(
+   // documentation.
+   ChromeBrowserView* chrome_browser_view = nullptr;
+   if (params.browser_view) {
+-    if (chrome_params.type == BrowserWindowInterface::TYPE_NORMAL) {
++    if (chrome_params.type == BrowserWindowInterface::TYPE_NORMAL &&
++        !cef::FlareTabbedViews()) {
+       // Don't show most controls.
+       chrome_params.type = BrowserWindowInterface::TYPE_POPUP;
+       // Don't show title bar or address.
+diff --git a/libcef/browser/chrome/flare_tabbed_views.h b/libcef/browser/chrome/flare_tabbed_views.h
+new file mode 100644
+index 00000000..c1a07439
+--- /dev/null
++++ b/libcef/browser/chrome/flare_tabbed_views.h
+@@ -0,0 +1,22 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_FLARE_TABBED_VIEWS_H_
++#define CEF_LIBCEF_BROWSER_CHROME_FLARE_TABBED_VIEWS_H_
++
++#include "base/command_line.h"
++
++namespace cef {
++
++// Flare draws its own tab list, toolbar and address field around a Views-hosted
++// Chrome-style BrowserView. With --flare-tabbed-views such a BrowserView keeps a
++// normal tabbed Chrome Browser (so new tabs, extension windows and split views
++// stay in the Flare window) and Chrome's own tab strip, toolbar, location bar and
++// bookmark bar are hidden. Without the switch CEF behaves as upstream.
++inline bool FlareTabbedViews() {
++  return base::CommandLine::ForCurrentProcess()->HasSwitch("flare-tabbed-views");
++}
++
++}  // namespace cef
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_FLARE_TABBED_VIEWS_H_
+-- 
+2.56.0
+

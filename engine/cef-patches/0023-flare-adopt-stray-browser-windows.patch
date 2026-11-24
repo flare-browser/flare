@@ -1,0 +1,281 @@
+diff --git a/libcef/browser/chrome/browser_delegate.h b/libcef/browser/chrome/browser_delegate.h
+index e65325e0f..410de7a6f 100644
+--- a/libcef/browser/chrome/browser_delegate.h
++++ b/libcef/browser/chrome/browser_delegate.h
+@@ -197,6 +197,11 @@ class BrowserDelegate {
+   // Returns true if this browser has a Views-hosted opener. Only
+   // applicable for Browsers of type picture_in_picture and devtools.
+   virtual bool HasViewsHostedOpener() const { return false; }
++
++  // Flare (--flare-tabbed-views): returns true if this Browser's window must not be
++  // shown, activated or minimized. Called from BrowserView::Show,
++  // ShowInactive, Activate and Minimize.
++  virtual bool FlareHoldsWindow() { return false; }
+ };
+ 
+ }  // namespace cef
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.cc b/libcef/browser/chrome/chrome_browser_delegate.cc
+index 0658386c5..90747eb99 100644
+--- a/libcef/browser/chrome/chrome_browser_delegate.cc
++++ b/libcef/browser/chrome/chrome_browser_delegate.cc
+@@ -18,6 +18,10 @@
+ #include "cef/libcef/browser/chrome/views/chrome_child_window.h"
+ #include "cef/libcef/browser/devtools/devtools_window_runner.h"
+ #include "cef/libcef/browser/request_context_impl.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
+ #include "cef/libcef/browser/views/browser_view_impl.h"
+ #include "cef/libcef/browser/views/window_impl.h"
+ #include "cef/libcef/common/app_manager.h"
+@@ -244,6 +248,18 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
+   if (browser_host) {
+     // We already have a browser host, so just change the associated Browser.
+     browser_host->SetBrowser(set_delegate ? browser_.get() : nullptr);
++    if (set_delegate && IsFlareStray() && !flare_released_) {
++      ScheduleFlareAdoption();
++    }
++    return;
++  }
++
++  // A new tab of a stray Chrome window gets its CEF host only once it is in
++  // Flare's window, so the client first sees it there (AdoptFlareStray).
++  if (IsFlareStray() && !flare_released_) {
++    if (set_delegate) {
++      ScheduleFlareAdoption();
++    }
+     return;
+   }
+ 
+@@ -415,8 +431,9 @@ bool ChromeBrowserDelegate::SupportsFramelessPictureInPicture() const {
+ 
+ std::optional<bool> ChromeBrowserDelegate::SupportsWindowFeature(
+     int feature) const {
+-  // A Flare window draws its own tab list and toolbar; Chrome's are hidden.
+-  if (cef::FlareTabbedViews() && IsViewsHosted() &&
++  // A Flare window draws its own tab list and toolbar; Chrome's are hidden. A
++  // stray normal window (IsFlareStray) never shows Chrome's either.
++  if (cef::FlareTabbedViews() &&
+       browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+     switch (static_cast<WindowFeatureController::WindowFeature>(feature)) {
+       case WindowFeatureController::WindowFeature::kFeatureTabStrip:
+@@ -629,6 +646,95 @@ bool ChromeBrowserDelegate::IsViewsHosted() const {
+          create_params_.popup_with_views_hosted_opener;
+ }
+ 
++bool ChromeBrowserDelegate::IsFlareStray() const {
++  return cef::FlareTabbedViews() &&
++         browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++         !IsViewsHosted();
++}
++
++bool ChromeBrowserDelegate::FlareHoldsWindow() {
++  if (!IsFlareStray() || flare_released_) {
++    return false;
++  }
++  // Also covers a window shown before it has any tab.
++  ScheduleFlareAdoption();
++  return true;
++}
++
++void ChromeBrowserDelegate::ScheduleFlareAdoption() {
++  if (flare_adoption_scheduled_) {
++    return;
++  }
++  flare_adoption_scheduled_ = true;
++  // After the caller has finished adding tabs and asking to show the window.
++  CEF_POST_TASK(CEF_UIT, base::BindOnce(&ChromeBrowserDelegate::AdoptFlareStray,
++                                        browser_->GetWeakPtr()));
++}
++
++// static
++void ChromeBrowserDelegate::AdoptFlareStray(
++    base::WeakPtr<BrowserWindowInterface> weak_stray) {
++  BrowserWindowInterface* stray = weak_stray.get();
++  if (!stray || stray->IsDeleteScheduled()) {
++    return;
++  }
++  auto* delegate = static_cast<ChromeBrowserDelegate*>(stray->cef_delegate());
++  if (!delegate || delegate->flare_released_) {
++    return;
++  }
++  delegate->flare_adoption_scheduled_ = false;
++
++  // The Flare window of this Profile the user used last.
++  Profile* profile = stray->GetProfile();
++  BrowserWindowInterface* target = nullptr;
++  ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
++      [&](BrowserWindowInterface* candidate) {
++        if (candidate != stray && candidate->GetProfile() == profile &&
++            candidate->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
++            !candidate->IsDeleteScheduled() && candidate->cef_delegate() &&
++            candidate->cef_delegate()->IsViewsHosted()) {
++          target = candidate;
++          return false;
++        }
++        return true;
++      });
++
++  TabStripModel* tabs = stray->GetTabStripModel();
++  const int count = tabs->count();
++  if (target) {
++    if (count == 0) {
++      // Nothing to move; the window was never shown.
++      stray->GetWindow()->Close();
++      return;
++    }
++    std::vector<int> indices(count);
++    for (int i = 0; i < count; ++i) {
++      indices[i] = i;
++    }
++    LOG(WARNING) << "Flare: moving " << count
++                 << " tab(s) of a Chrome window into Flare's window";
++    // Each tab gets its CEF host from the target's delegate as it is inserted;
++    // the emptied stray Browser closes itself.
++    chrome::MoveTabsToExistingWindow(stray, target, indices);
++    return;
++  }
++
++  // No Flare window of this Profile (for example Chrome's own incognito
++  // Profile): keep the pages, in a window without Chrome's tab strip and
++  // toolbar (SupportsWindowFeature).
++  LOG(WARNING) << "Flare: no Flare window for a Chrome window's Profile; showing "
++                  "it without Chrome's toolbar";
++  delegate->flare_released_ = true;
++  if (count == 0) {
++    stray->GetWindow()->Close();
++    return;
++  }
++  for (int i = 0; i < count; ++i) {
++    delegate->SetAsDelegate(tabs->GetWebContentsAt(i), /*set_delegate=*/true);
++  }
++  stray->GetWindow()->Show();
++}
++
+ CefWindowImpl* ChromeBrowserDelegate::GetCefWindowImpl() const {
+   if (IsViewsHosted()) {
+     if (auto* chrome_browser_view = static_cast<ChromeBrowserView*>(
+diff --git a/libcef/browser/chrome/chrome_browser_delegate.h b/libcef/browser/chrome/chrome_browser_delegate.h
+index d7cb6ba2e..8571b720b 100644
+--- a/libcef/browser/chrome/chrome_browser_delegate.h
++++ b/libcef/browser/chrome/chrome_browser_delegate.h
+@@ -10,6 +10,7 @@
+ #include <optional>
+ 
+ #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "cef/libcef/browser/browser_host_base.h"
+ #include "cef/libcef/browser/browser_info.h"
+ #include "cef/libcef/browser/chrome/browser_delegate.h"
+@@ -87,6 +88,7 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate {
+   void WindowFullscreenStateChanged() override;
+   bool IsViewsHosted() const override;
+   bool HasViewsHostedOpener() const override;
++  bool FlareHoldsWindow() override;
+ 
+   Browser* browser() const { return browser_; }
+ 
+@@ -127,6 +129,18 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate {
+ 
+   // True once the Browser's first tab has a CEF host (see SetAsDelegate).
+   bool first_tab_hosted_ = false;
++
++  // Flare (--flare-tabbed-views): a normal Browser that is not one of Flare's Views
++  // windows (Chrome's New Window, an extension's windows.create, a restored
++  // closed window, ...). Its window is never shown and its tabs move into
++  // Flare's window of the same Profile (AdoptFlareStray).
++  bool IsFlareStray() const;
++  void ScheduleFlareAdoption();
++  static void AdoptFlareStray(base::WeakPtr<BrowserWindowInterface> stray);
++  bool flare_adoption_scheduled_ = false;
++  // Set when no Flare window of the Profile could take the tabs: the window is
++  // then shown, without Chrome's tab strip and toolbar.
++  bool flare_released_ = false;
+   std::optional<SkRegion> draggable_region_;
+   mutable std::optional<bool> frameless_pip_;
+ };
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index d4e0efd80..18b66f860 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -963,4 +963,10 @@ patches = [
+     # restores windows; Flare keeps its own window session.
+     'name': 'flare_no_session_restore',
+   },
++  {
++    # Flare (--flare-tabbed-views): BrowserView does not show, activate or minimize
++    # a normal Chrome window that is not one of Flare's own; its tabs move into
++    # Flare's window (chrome_browser_delegate.cc, FlareHoldsWindow).
++    'name': 'flare_hold_stray_window',
++  },
+ ]
+diff --git a/patch/patches/flare_hold_stray_window.patch b/patch/patches/flare_hold_stray_window.patch
+new file mode 100644
+index 000000000..11f801242
+--- /dev/null
++++ b/patch/patches/flare_hold_stray_window.patch
+@@ -0,0 +1,63 @@
++diff --git chrome/browser/ui/views/frame/browser_view.cc chrome/browser/ui/views/frame/browser_view.cc
++--- chrome/browser/ui/views/frame/browser_view.cc
+++++ chrome/browser/ui/views/frame/browser_view.cc
++@@ -1658,6 +1658,14 @@
++ // BrowserView, BrowserWindow implementation:
++ 
++ void BrowserView::Show() {
+++#if BUILDFLAG(ENABLE_CEF)
+++  // Flare (--flare-tabbed-views): a normal Chrome window that is not one of Flare's
+++  // own is never shown; its tabs move into Flare's window.
+++  if (browser() && browser()->cef_delegate() &&
+++      browser()->cef_delegate()->FlareHoldsWindow()) {
+++    return;
+++  }
+++#endif
++   // Attempts to show closed windows should no-op.
++   if (browser_widget_->IsClosed()) {
++     return;
++@@ -1723,6 +1731,14 @@
++ }
++ 
++ void BrowserView::ShowInactive() {
+++#if BUILDFLAG(ENABLE_CEF)
+++  // Flare (--flare-tabbed-views): a normal Chrome window that is not one of Flare's
+++  // own is never shown; its tabs move into Flare's window.
+++  if (browser() && browser()->cef_delegate() &&
+++      browser()->cef_delegate()->FlareHoldsWindow()) {
+++    return;
+++  }
+++#endif
++   if (!browser_widget_->IsVisible()) {
++     browser_widget_->ShowInactive();
++   }
++@@ -1761,6 +1777,14 @@
++ }
++ 
++ void BrowserView::Activate() {
+++#if BUILDFLAG(ENABLE_CEF)
+++  // Flare (--flare-tabbed-views): a normal Chrome window that is not one of Flare's
+++  // own is never shown; its tabs move into Flare's window.
+++  if (browser() && browser()->cef_delegate() &&
+++      browser()->cef_delegate()->FlareHoldsWindow()) {
+++    return;
+++  }
+++#endif
++   if (browser_widget_->IsClosed()) {
++     // Since the activation is asynchronous, it's possible that the browser has
++     // been closed before the activation is ready, in this case, we don't have
++@@ -2299,6 +2323,14 @@
++ }
++ 
++ void BrowserView::Minimize() {
+++#if BUILDFLAG(ENABLE_CEF)
+++  // Flare (--flare-tabbed-views): a normal Chrome window that is not one of Flare's
+++  // own is never shown; its tabs move into Flare's window.
+++  if (browser() && browser()->cef_delegate() &&
+++      browser()->cef_delegate()->FlareHoldsWindow()) {
+++    return;
+++  }
+++#endif
++   browser_widget_->Minimize();
++ }
++ 

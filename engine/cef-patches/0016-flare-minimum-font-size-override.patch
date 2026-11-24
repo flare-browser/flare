@@ -1,0 +1,152 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index f594f93..6ae3a61 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -569,6 +569,8 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/flare_extension_commands.cc",
+     "libcef/browser/chrome/flare_http_cache.cc",
+     "libcef/browser/chrome/flare_extension_popup.cc",
++    "libcef/browser/chrome/flare_minimum_font.cc",
++    "libcef/browser/chrome/flare_minimum_font.h",
+     "libcef/browser/chrome/flare_webstore_install.cc",
+     "libcef/browser/chrome/flare_split_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+diff --git a/libcef/browser/chrome/chrome_content_browser_client_cef.cc b/libcef/browser/chrome/chrome_content_browser_client_cef.cc
+index f990219..442cade 100644
+--- a/libcef/browser/chrome/chrome_content_browser_client_cef.cc
++++ b/libcef/browser/chrome/chrome_content_browser_client_cef.cc
+@@ -16,6 +16,7 @@
+ #include "cef/libcef/browser/browser_manager.h"
+ #include "cef/libcef/browser/certificate_query.h"
+ #include "cef/libcef/browser/chrome/chrome_browser_main_extra_parts_cef.h"
++#include "cef/libcef/browser/chrome/flare_minimum_font.h"
+ #include "cef/libcef/browser/context.h"
+ #include "cef/libcef/browser/net/throttle_handler.h"
+ #include "cef/libcef/browser/net_service/cookie_manager_impl.h"
+@@ -477,6 +478,11 @@ void ChromeContentBrowserClientCef::OverrideWebPreferences(
+     base_background_color = SK_ColorTRANSPARENT;
+   }
+   web_contents->SetPageBaseBackgroundColor(base_background_color);
++
++  // Flare: a minimum font size set per page wins over the settings above.
++  if (int flare_minimum_font = cef::FlareMinimumFontSizeOverride(web_contents)) {
++    prefs->minimum_font_size = flare_minimum_font;
++  }
+ }
+ 
+ void ChromeContentBrowserClientCef::WillCreateURLLoaderFactory(
+diff --git a/libcef/browser/chrome/flare_minimum_font.cc b/libcef/browser/chrome/flare_minimum_font.cc
+new file mode 100644
+index 0000000..3bf9e88
+--- /dev/null
++++ b/libcef/browser/chrome/flare_minimum_font.cc
+@@ -0,0 +1,84 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++//
++// A per-page minimum font size that does not depend on CefBrowserSettings or
++// the Profile's font pref being picked up: Flare's hidden live-capture page
++// ignored CefBrowserSettings.minimum_font_size. The override lives on the
++// WebContents (so it goes away with it), is applied last in
++// ChromeContentBrowserClientCef::OverrideWebPreferences, and a change
++// recomputes the page's WebPreferences at once. Exported for Flare alone (not
++// part of CEF's API); call on the browser process UI thread.
++
++#include <algorithm>
++#include <memory>
++
++#include "base/supports_user_data.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/chrome/flare_minimum_font.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "content/public/browser/web_contents.h"
++#include "third_party/blink/public/common/web_preferences/web_preferences.h"
++
++namespace {
++
++constexpr int kMaximumPixels = 72;
++
++const char kKey[] = "flare_minimum_font_size";
++
++struct Holder : public base::SupportsUserData::Data {
++  explicit Holder(int px) : px(px) {}
++  int px;
++};
++
++content::WebContents* ContentsForBrowser(int browser_id) {
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  return host ? host->GetWebContents() : nullptr;
++}
++
++}  // namespace
++
++namespace cef {
++
++int FlareMinimumFontSizeOverride(const content::WebContents* contents) {
++  auto* holder = static_cast<Holder*>(contents->GetUserData(kKey));
++  return holder ? holder->px : 0;
++}
++
++}  // namespace cef
++
++// Sets the minimum font size of the page of `browser_id` to `px` CSS px
++// (clamped to 72), overriding CefBrowserSettings and the Profile; 0 removes the
++// override. The page's WebPreferences are recomputed and sent to every
++// renderer of the page right away, so it also applies to a page that is
++// already loaded (layout is invalidated by Blink). Returns 1 when the browser
++// exists.
++extern "C" CEF_EXPORT int flare_browser_minimum_font_size_set(int browser_id,
++                                                            int px) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  content::WebContents* contents = ContentsForBrowser(browser_id);
++  if (!contents) {
++    return 0;
++  }
++  px = std::clamp(px, 0, kMaximumPixels);
++  if (px > 0) {
++    contents->SetUserData(kKey, std::make_unique<Holder>(px));
++  } else {
++    contents->RemoveUserData(kKey);
++  }
++  contents->NotifyPreferencesChanged();
++  return 1;
++}
++
++// The minimum font size in the browser-side WebPreferences that were last
++// sent to the page of `browser_id` (0 = none), or -1 for an unknown browser.
++// It shows whether a size reached the browser-side preferences; it cannot show
++// what the renderer applied.
++extern "C" CEF_EXPORT int flare_browser_minimum_font_size(int browser_id) {
++  CEF_REQUIRE_UIT_RETURN(-1);
++  content::WebContents* contents = ContentsForBrowser(browser_id);
++  if (!contents) {
++    return -1;
++  }
++  return contents->GetOrCreateWebPreferences().minimum_font_size;
++}
+diff --git a/libcef/browser/chrome/flare_minimum_font.h b/libcef/browser/chrome/flare_minimum_font.h
+new file mode 100644
+index 0000000..c004504
+--- /dev/null
++++ b/libcef/browser/chrome/flare_minimum_font.h
+@@ -0,0 +1,19 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_FLARE_MINIMUM_FONT_H_
++#define CEF_LIBCEF_BROWSER_CHROME_FLARE_MINIMUM_FONT_H_
++
++namespace content {
++class WebContents;
++}
++
++namespace cef {
++
++// The minimum font size (CSS px) Flare set for `contents` with
++// flare_browser_minimum_font_size_set, or 0 when none. Browser process UI thread.
++int FlareMinimumFontSizeOverride(const content::WebContents* contents);
++
++}  // namespace cef
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_FLARE_MINIMUM_FONT_H_

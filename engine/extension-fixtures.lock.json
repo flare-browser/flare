@@ -1,0 +1,14 @@
+{
+  "extensions": [
+    {
+      "id": "ubol",
+      "name": "uBlock Origin Lite",
+      "version": "2026.1026.1812",
+      "url": "https://github.com/uBlockOrigin/uBOL-home/releases/download/2026.1026.1812/uBOLite_2026.1026.1812.chromium.zip",
+      "sha256": "d3788eac9f0a44c67f3745a43c3fd446ef33d56b1121f469b19e0fa0a836c2b5",
+      "size": 9009606,
+      "source": "https://github.com/uBlockOrigin/uBOL-home/releases/tag/2026.1026.1812",
+      "license": "GPL-3.0; external test fixture only, not bundled with Flare"
+    }
+  ]
+}

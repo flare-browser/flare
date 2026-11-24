@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "patches": [
+    "0001-flare-tabbed-views.patch",
+    "0002-flare-toolbar-display-mode.patch",
+    "0003-flare-keep-active-tab-view.patch",
+    "0004-flare-extension-actions.patch",
+    "0005-flare-native-splits.patch",
+    "0006-flare-nested-layout.patch",
+    "0007-flare-nested-live-splits.patch",
+    "0008-flare-webstore-install.patch",
+    "0009-flare-focus-selected-tab.patch",
+    "0010-flare-extension-commands.patch",
+    "0011-flare-hide-split-mini-toolbar.patch",
+    "0012-flare-first-document-background.patch",
+    "0013-flare-split-no-notch.patch",
+    "0014-flare-http-cache-clear-origin.patch",
+    "0015-flare-extension-open-popup-anchor.patch",
+    "0016-flare-minimum-font-size-override.patch",
+    "0017-flare-document-start-scripts-all-frames.patch",
+    "0018-flare-resumable-downloads-after-restart.patch",
+    "0019-flare-download-resume-keeps-target-and-partial.patch",
+    "0020-flare-document-start-scripts-renderer.patch",
+    "0021-flare-webauthn-opaque-origin.patch",
+    "0022-flare-no-chrome-session-restore.patch",
+    "0023-flare-adopt-stray-browser-windows.patch"
+  ]
+}

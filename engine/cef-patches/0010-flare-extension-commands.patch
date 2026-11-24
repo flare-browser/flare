@@ -1,0 +1,243 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index 9609fdb..8e51c47 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -566,6 +566,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/chrome_browser_delegate.h",
+     "libcef/browser/chrome/flare_tabbed_views.h",
+     "libcef/browser/chrome/flare_extension_actions.cc",
++    "libcef/browser/chrome/flare_extension_commands.cc",
+     "libcef/browser/chrome/flare_webstore_install.cc",
+     "libcef/browser/chrome/flare_split_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+diff --git a/libcef/browser/chrome/flare_extension_commands.cc b/libcef/browser/chrome/flare_extension_commands.cc
+new file mode 100644
+index 000000000..0c1499db0
+--- /dev/null
++++ b/libcef/browser/chrome/flare_extension_commands.cc
+@@ -0,0 +1,225 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++//
++// Flare (--flare-tabbed-views) hides Chrome's toolbar and chrome://extensions/
++// shortcuts UI is not shown in Flare's own window. These C functions, exported
++// from the framework for Flare alone, list, rebind and fire extension commands
++// (chrome.commands). They are not part of CEF's API. Call them on the browser
++// process UI thread.
++
++#include <cstdlib>
++#include <cstring>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/json/json_writer.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/values.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/extensions/commands/command_service.h"
++#include "chrome/browser/extensions/extension_tab_util.h"
++#include "chrome/browser/profiles/profile.h"
++#include "content/public/browser/web_contents.h"
++#include "extensions/browser/event_router.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/permissions/active_tab_permission_granter.h"
++#include "extensions/common/command.h"
++#include "extensions/common/extension.h"
++#include "extensions/common/mojom/context_type.mojom.h"
++
++namespace {
++
++using extensions::CommandService;
++
++struct Entry {
++  const extensions::Extension* extension;
++  ui::Command command;
++  bool active;
++};
++
++content::WebContents* ContentsForBrowser(int browser_id) {
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  return host ? host->GetWebContents() : nullptr;
++}
++
++// The action command (if any) plus the named commands of `extension`.
++std::vector<Entry> EntriesFor(CommandService* service,
++                              const extensions::Extension* extension) {
++  std::vector<Entry> entries;
++  const extensions::ActionInfo::Type types[] = {
++      extensions::ActionInfo::Type::kAction,
++      extensions::ActionInfo::Type::kBrowser,
++      extensions::ActionInfo::Type::kPage};
++  for (auto type : types) {
++    extensions::Command command;
++    bool active = false;
++    if (service->GetExtensionActionCommand(extension->id(), type,
++                                           CommandService::ALL, &command,
++                                           &active)) {
++      entries.push_back({extension, command, active});
++    }
++  }
++  ui::CommandMap named;
++  if (service->GetNamedCommands(extension->id(), CommandService::ALL,
++                                CommandService::ANY_SCOPE, &named)) {
++    for (const auto& [name, command] : named) {
++      entries.push_back(
++          {extension, command,
++           command.accelerator().key_code() != ui::VKEY_UNKNOWN});
++    }
++  }
++  return entries;
++}
++
++char* CopyForFlare(const std::string& text) {
++  char* copy = static_cast<char*>(std::malloc(text.size() + 1));
++  if (copy) {
++    std::memcpy(copy, text.c_str(), text.size() + 1);
++  }
++  return copy;
++}
++
++}  // namespace
++
++// JSON: [{"id","extName","command","description","shortcut","active","global"}]
++// for every enabled extension of the profile of `browser_id`. The action
++// command appears as "_execute_action" (MV3) or "_execute_browser_action" /
++// "_execute_page_action" (MV2). `shortcut` is Chrome's keystroke string
++// ("Ctrl+Shift+Y"; Command is spelled "Command+..." on macOS), empty when
++// unbound. Free the result with flare_extension_free().
++extern "C" CEF_EXPORT char* flare_extension_commands(int browser_id) {
++  CEF_REQUIRE_UIT_RETURN(nullptr);
++  base::ListValue list;
++  content::WebContents* contents = ContentsForBrowser(browser_id);
++  if (contents) {
++    auto* context = contents->GetBrowserContext();
++    auto* service = CommandService::Get(context);
++    for (const auto& extension :
++         extensions::ExtensionRegistry::Get(context)->enabled_extensions()) {
++      for (const Entry& entry : EntriesFor(service, extension.get())) {
++        base::DictValue item;
++        item.Set("id", extension->id());
++        item.Set("extName", extension->name());
++        item.Set("command", entry.command.command_name());
++        item.Set("description", base::UTF16ToUTF8(entry.command.description()));
++        item.Set("shortcut",
++                 entry.active ? ui::Command::AcceleratorToString(
++                                    entry.command.accelerator())
++                              : std::string());
++        item.Set("active", entry.active);
++        item.Set("global", entry.command.global());
++        list.Append(std::move(item));
++      }
++    }
++  }
++  return CopyForFlare(base::WriteJson(list).value_or("[]"));
++}
++
++// Binds `command` of extension `id` to `keystroke` ("Ctrl+Shift+Y"); an empty
++// keystroke clears the binding. Returns 1 on success. Returns 0 for an unknown
++// extension or command, an unparsable keystroke, or when `keystroke` is
++// already bound to a different extension command: Chrome's own shortcut page
++// would silently take it over, but Flare reports the conflict instead and leaves
++// both bindings unchanged (clear the other one first).
++extern "C" CEF_EXPORT int flare_extension_command_set(int browser_id,
++                                                    const char* id,
++                                                    const char* command,
++                                                    const char* keystroke) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  content::WebContents* contents = ContentsForBrowser(browser_id);
++  if (!contents || !id || !command) {
++    return 0;
++  }
++  auto* context = contents->GetBrowserContext();
++  auto* service = CommandService::Get(context);
++  auto* registry = extensions::ExtensionRegistry::Get(context);
++  const extensions::Extension* target =
++      registry->enabled_extensions().GetByID(id);
++  if (!target) {
++    return 0;
++  }
++  bool found = false;
++  for (const Entry& entry : EntriesFor(service, target)) {
++    found = found || entry.command.command_name() == command;
++  }
++  if (!found) {
++    return 0;
++  }
++  const std::string stroke = keystroke ? keystroke : "";
++  if (stroke.empty()) {
++    service->RemoveKeybindingPrefs(id, command);
++    return 1;
++  }
++  ui::Accelerator accelerator =
++      extensions::Command::StringToAccelerator(stroke, command);
++  if (accelerator.key_code() == ui::VKEY_UNKNOWN) {
++    return 0;
++  }
++  for (const auto& other : registry->enabled_extensions()) {
++    for (const Entry& entry : EntriesFor(service, other.get())) {
++      if (entry.active && entry.command.accelerator() == accelerator &&
++          !(other->id() == id && entry.command.command_name() == command)) {
++        return 0;
++      }
++    }
++  }
++  service->UpdateKeybindingPrefs(id, command, stroke);
++  return 1;
++}
++
++// Fires `command` of extension `id` as if its shortcut was pressed: the
++// extension gets chrome.commands.onCommand(command, activeTab) with a user
++// gesture and activeTab granted for the browser's page. This mirrors
++// ExtensionKeybindingRegistry::CommandExecuted, whose registry is owned by
++// Chrome's browser window and is not reachable from CEF. Returns 1 when the
++// event was dispatched. Returns 0 for "_execute_*" commands (the app must call
++// flare_extension_action_run for those) and for unknown extensions or commands.
++extern "C" CEF_EXPORT int flare_extension_command_run(int browser_id,
++                                                    const char* id,
++                                                    const char* command) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  content::WebContents* contents = ContentsForBrowser(browser_id);
++  if (!contents || !id || !command ||
++      extensions::Command::IsActionRelatedCommand(command)) {
++    return 0;
++  }
++  auto* context = contents->GetBrowserContext();
++  const extensions::Extension* extension =
++      extensions::ExtensionRegistry::Get(context)->enabled_extensions().GetByID(
++          id);
++  if (!extension) {
++    return 0;
++  }
++  bool found = false;
++  for (const Entry& entry :
++       EntriesFor(CommandService::Get(context), extension)) {
++    found = found || entry.command.command_name() == command;
++  }
++  if (!found) {
++    return 0;
++  }
++  if (auto* granter =
++          extensions::ActiveTabPermissionGranter::FromWebContents(contents)) {
++    granter->GrantIfRequested(extension);
++  }
++  base::ListValue args;
++  args.Append(std::string(command));
++  args.Append(base::Value(
++      extensions::ExtensionTabUtil::CreateTabObject(
++          contents,
++          extensions::ExtensionTabUtil::GetScrubTabBehavior(
++              extension, extensions::mojom::ContextType::kPrivilegedExtension,
++              contents),
++          extension)
++          .ToValue()));
++  auto event = std::make_unique<extensions::Event>(
++      extensions::events::COMMANDS_ON_COMMAND, "commands.onCommand",
++      std::move(args), context);
++  event->user_gesture = extensions::EventRouter::UserGestureState::kEnabled;
++  extensions::EventRouter::Get(context)->DispatchEventToExtension(
++      id, std::move(event));
++  return 1;
++}

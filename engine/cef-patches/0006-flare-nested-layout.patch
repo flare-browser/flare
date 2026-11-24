@@ -1,0 +1,706 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -929,4 +929,8 @@
+     # button (libcef/browser/chrome/flare_extension_actions.cc).
+     'name': 'flare_extension_popup_anchor',
+   },
++  {
++    # Flare: dormant validated nested layout and MultiContentsView renderer seam.
++    'name': 'flare_nested_layout',
++  },
+ ]
+diff --git a/patch/patches/flare_nested_layout.patch b/patch/patches/flare_nested_layout.patch
+new file mode 100644
+--- /dev/null
++++ b/patch/patches/flare_nested_layout.patch
+@@ -0,0 +1,689 @@
++diff --git chrome/browser/ui/views/frame/multi_contents_view.cc chrome/browser/ui/views/frame/multi_contents_view.cc
++--- chrome/browser/ui/views/frame/multi_contents_view.cc
+++++ chrome/browser/ui/views/frame/multi_contents_view.cc
++@@ -8,6 +8,7 @@
++ #include <cstdlib>
++
++ #include "base/check_deref.h"
+++#include "base/command_line.h"
++ #include "base/notreached.h"
++ #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
++ #include "chrome/browser/browser_process.h"
++@@ -135,40 +136,8 @@
++   lens_overlay_view->SetLayoutManager(std::make_unique<views::FillLayout>());
++   lens_overlay_view_ = AddChildView(std::move(lens_overlay_view));
++
++-  for (auto& contents_container_view : contents_container_views_) {
++-    auto& view_map = container_focusable_map_[contents_container_view];
++-
++-    auto* contents_view = contents_container_view->contents_view();
++-    view_map[contents_view->GetClassName()] = contents_view;
++-
++-    contents_focused_subscriptions_.push_back(
++-        contents_view->AddWebContentsFocusedCallback(base::BindRepeating(
++-            &MultiContentsView::OnWebContentsFocused, base::Unretained(this))));
++-
++-    if (auto* footer = contents_container_view->new_tab_footer_view()) {
++-      view_map[footer->GetClassName()] = footer;
++-      contents_focused_subscriptions_.push_back(
++-          footer->AddWebContentsFocusedCallback(base::BindRepeating(
++-              &MultiContentsView::OnNtpFooterFocused, base::Unretained(this))));
++-    }
++-
++-    if (auto* actor_overlay =
++-            contents_container_view->actor_overlay_web_view()) {
++-      view_map[actor_overlay->GetClassName()] = actor_overlay;
++-      contents_focused_subscriptions_.push_back(
++-          actor_overlay->AddWebContentsFocusedCallback(
++-              base::BindRepeating(&MultiContentsView::OnActorOverlayFocused,
++-                                  base::Unretained(this))));
++-    }
++-
++-    if (auto* read_anything_overlay =
++-            contents_container_view->read_anything_immersive_overlay_view()) {
++-      view_map[read_anything_overlay->GetClassName()] = read_anything_overlay;
++-      contents_focused_subscriptions_.push_back(
++-          read_anything_overlay->AddWebViewFocusedCallback(base::BindRepeating(
++-              &MultiContentsView::OnReadAnythingOverlayFocused,
++-              base::Unretained(this), contents_container_view)));
++-    }
+++  for (auto& container : contents_container_views_) {
+++    RegisterContentsContainer(container);
++   }
++
++   is_drag_drop_pref_enabled_ =
++@@ -180,6 +149,43 @@
++       prefs::kSplitViewDragAndDropEnabled,
++       base::BindRepeating(&MultiContentsView::OnDragAndDropPrefStateChange,
++                           base::Unretained(this)));
+++}
+++
+++void MultiContentsView::RegisterContentsContainer(
+++    ContentsContainerView* contents_container_view) {
+++  auto& view_map = container_focusable_map_[contents_container_view];
+++
+++  auto* contents_view = contents_container_view->contents_view();
+++  view_map[contents_view->GetClassName()] = contents_view;
+++
+++  contents_focused_subscriptions_.push_back(
+++      contents_view->AddWebContentsFocusedCallback(base::BindRepeating(
+++          &MultiContentsView::OnWebContentsFocused, base::Unretained(this))));
+++
+++  if (auto* footer = contents_container_view->new_tab_footer_view()) {
+++    view_map[footer->GetClassName()] = footer;
+++    contents_focused_subscriptions_.push_back(
+++        footer->AddWebContentsFocusedCallback(base::BindRepeating(
+++            &MultiContentsView::OnNtpFooterFocused, base::Unretained(this))));
+++  }
+++
+++  if (auto* actor_overlay =
+++          contents_container_view->actor_overlay_web_view()) {
+++    view_map[actor_overlay->GetClassName()] = actor_overlay;
+++    contents_focused_subscriptions_.push_back(
+++        actor_overlay->AddWebContentsFocusedCallback(
+++            base::BindRepeating(&MultiContentsView::OnActorOverlayFocused,
+++                                base::Unretained(this))));
+++  }
+++
+++  if (auto* read_anything_overlay =
+++          contents_container_view->read_anything_immersive_overlay_view()) {
+++    view_map[read_anything_overlay->GetClassName()] = read_anything_overlay;
+++    contents_focused_subscriptions_.push_back(
+++        read_anything_overlay->AddWebViewFocusedCallback(base::BindRepeating(
+++            &MultiContentsView::OnReadAnythingOverlayFocused,
+++            base::Unretained(this), contents_container_view)));
+++  }
++ }
++
++ MultiContentsView::~MultiContentsView() {
++@@ -256,13 +262,13 @@
++ }
++
++ bool MultiContentsView::IsInSplitView() const {
++-  return resize_area_->GetVisible();
+++  return flare_nested_layout_.has_value() || resize_area_->GetVisible();
++ }
++
++ void MultiContentsView::SetWebContentsAtIndex(
++     content::WebContents* web_contents,
++     int index) {
++-  CHECK(index >= 0 && index < 2);
+++  CHECK(index >= 0 && static_cast<size_t>(index) < contents_container_views_.size());
++   contents_container_views_[index]->contents_view()->SetWebContents(
++       web_contents);
++
++@@ -281,6 +287,9 @@
++
++ void MultiContentsView::ShowSplitView(
++     split_tabs::SplitTabVisualData visual_data) {
+++  if (flare_nested_layout_) {
+++    CloseSplitView();
+++  }
++   if (!contents_container_views_[1]->GetVisible()) {
++     // If split view is not visible, set the `visual_data_` and update the view
++     // visibility.
++@@ -301,10 +310,25 @@
++   }
++
++   if (active_index_ != 0) {
++-    SwapContentsInSplitView();
++-  }
++-  contents_container_views_[1]->contents_view()->SetWebContents(nullptr);
++-  contents_container_views_[1]->SetVisible(false);
+++    auto* active = contents_container_views_[active_index_].get();
+++    auto* first = contents_container_views_[0].get();
+++    const auto active_order = GetIndexOf(active).value();
+++    const auto first_order = GetIndexOf(first).value();
+++    ReorderChildView(active, first_order);
+++    ReorderChildView(first, active_order);
+++    std::swap(contents_container_views_[0],
+++              contents_container_views_[active_index_]);
+++    active_index_ = 0;
+++  }
+++  if (flare_nested_layout_) {
+++    flare_nested_layout_.reset();
+++    ++flare_layout_generation_;
+++  }
+++  for (size_t i = 1; i < contents_container_views_.size(); ++i) {
+++    contents_container_views_[i]->contents_view()->SetWebContents(nullptr);
+++    contents_container_views_[i]->SetVisible(false);
+++    contents_container_views_[i]->SetTargetContentBounds(std::nullopt);
+++  }
++   resize_area_->SetVisible(false);
++   UpdateContentsBorderAndOverlay();
++
++@@ -316,6 +340,11 @@
++ }
++
++ void MultiContentsView::SwapContentsInSplitView() {
+++  // The stock operation means reversal of exactly two members. A nested owner
+++  // must submit a full reordered tree with the expected generation instead.
+++  if (flare_nested_layout_) {
+++    return;
+++  }
++   // Reorder the child views so that focus order will be consistent with
++   // contents_container_views_.
++   ContentsContainerView* start_view = contents_container_views_[0];
++@@ -330,15 +359,107 @@
++   active_index_ = active_index_ == 0 ? 1 : 0;
++ }
++
+++bool MultiContentsView::SetFlareNestedLayout(
+++    const split_tabs::FlareNestedLayout& layout,
+++    std::span<const FlarePaneBinding> bindings,
+++    split_tabs::FlareNestedLayout::Key active_key,
+++    uint64_t expected_generation) {
+++  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
+++          "flare-nested-split-prototype") ||
+++      expected_generation != flare_layout_generation_ ||
+++      bindings.size() != layout.leaves().size()) {
+++    return false;
+++  }
+++  // Validate every identity before allocating or rebinding a view. Bindings
+++  // are in tree order, and duplicate live contents cannot occupy two panes.
+++  std::optional<size_t> active;
+++  for (size_t i = 0; i < bindings.size(); ++i) {
+++    if (!bindings[i].contents || bindings[i].key != layout.leaves()[i]) {
+++      return false;
+++    }
+++    if (bindings[i].key == active_key) {
+++      active = i;
+++    }
+++    for (size_t j = 0; j < i; ++j) {
+++      if (bindings[i].contents == bindings[j].contents) {
+++        return false;
+++      }
+++    }
+++  }
+++  if (!active) {
+++    return false;
+++  }
+++  while (contents_container_views_.size() < bindings.size()) {
+++    auto* container =
+++        AddChildView(std::make_unique<ContentsContainerView>(browser_view_));
+++    container->SetVisible(false);
+++    contents_container_views_.push_back(container);
+++    RegisterContentsContainer(container);
+++  }
+++  // Keep a retained leaf attached to its original WebView, even when its tree
+++  // position changes. Only departed leaves are detached. Tab ownership stays
+++  // with the caller's model throughout this rendering operation.
+++  for (auto& container : contents_container_views_) {
+++    auto* contents = container->contents_view()->web_contents();
+++    const bool retained = std::ranges::any_of(bindings, [contents](const auto& b) {
+++      return b.contents == contents;
+++    });
+++    if (!retained) {
+++      container->contents_view()->SetWebContents(nullptr);
+++    }
+++  }
+++  decltype(contents_container_views_) ordered;
+++  for (const auto& binding : bindings) {
+++    auto* container = GetContentsContainerViewFor(binding.contents);
+++    if (!container) {
+++      for (auto& candidate : contents_container_views_) {
+++        if (!candidate->contents_view()->web_contents()) {
+++          container = candidate;
+++          container->contents_view()->SetWebContents(binding.contents);
+++          break;
+++        }
+++      }
+++    }
+++    CHECK(container);
+++    ordered.push_back(container);
+++  }
+++  for (auto& container : contents_container_views_) {
+++    if (std::ranges::find(ordered, container) == ordered.end()) {
+++      ordered.push_back(container);
+++    }
+++  }
+++  contents_container_views_ = std::move(ordered);
+++  flare_nested_layout_ = layout;
+++  ++flare_layout_generation_;
+++  initial_start_size_on_resize_.reset();
+++  resize_area_->SetVisible(false);
+++  drop_target_view_->SetVisible(false);
+++  for (size_t i = 0; i < contents_container_views_.size(); ++i) {
+++    auto* container = contents_container_views_[i].get();
+++    container->SetVisible(i < bindings.size());
+++    ReorderChildView(container, static_cast<int>(i + 1));
+++    SafeInvoke(container->contents_view()->web_contents())
+++        .Then(Overload<content::WebContents*>(
+++            &tabs::TabInterface::MaybeGetFromContents))
+++        .Then(&SadTabHelper::From)
+++        .Then(&SadTabHelper::ReinstallInWebView);
+++  }
+++  SetActiveIndex(static_cast<int>(*active));
+++  InvalidateLayout();
+++  return true;
+++}
+++
++ void MultiContentsView::SetActiveIndex(int index) {
++   // Index should never be less than 0 or equal to or greater than the total
++   // number of contents views.
++-  CHECK(index >= 0 && index < 2);
+++  CHECK(index >= 0 && static_cast<size_t>(index) < contents_container_views_.size());
++   // We will only activate a visible contents view.
++   CHECK(contents_container_views_[index]->GetVisible());
++   active_index_ = index;
++-  GetActiveContentsView()->set_is_primary_web_contents_for_window(true);
++-  GetInactiveContentsView()->set_is_primary_web_contents_for_window(false);
+++  for (size_t i = 0; i < contents_container_views_.size(); ++i) {
+++    contents_container_views_[i]->contents_view()
+++        ->set_is_primary_web_contents_for_window(i == static_cast<size_t>(index));
+++  }
++   UpdateContentsBorderAndOverlay();
++ }
++
++@@ -371,7 +492,9 @@
++
++ void MultiContentsView::OnSwap() {
++   CHECK(IsInSplitView());
++-  delegate_->ReverseWebContents();
+++  if (!flare_nested_layout_) {
+++    delegate_->ReverseWebContents();
+++  }
++ }
++
++ void MultiContentsView::SetTargetContentBounds(
++@@ -395,6 +518,9 @@
++ std::vector<views::View*> MultiContentsView::GetAccessiblePanes() {
++   std::vector<views::View*> accessible_panes;
++   for (auto& contents_container_view : contents_container_views_) {
+++    if (!contents_container_view->GetVisible()) {
+++      continue;
+++    }
++     auto contents_accessible_panes =
++         contents_container_view->GetAccessiblePanes();
++     accessible_panes.insert(accessible_panes.end(),
++@@ -405,6 +531,9 @@
++ }
++
++ void MultiContentsView::OnResize(int resize_amount, bool done_resizing) {
+++  if (flare_nested_layout_) {
+++    return;
+++  }
++   if (!initial_start_size_on_resize_.has_value()) {
++     initial_start_size_on_resize_ = std::make_optional(
++         GetResizeAxisComponent(contents_container_views_[0]->size()));
++@@ -449,7 +578,8 @@
++   if (IsInSplitView()) {
++     // Check whether the widget is visible as otherwise during browser hide,
++     // inactive web contents gets focus. See crbug.com/419335827
++-    if (GetInactiveContentsView()->web_contents() == web_view->web_contents() &&
+++    if (GetActiveContentsView()->web_contents() != web_view->web_contents() &&
+++        GetContentsContainerViewFor(web_view->web_contents()) &&
++         GetWidget()->IsVisible()) {
++       delegate_->WebContentsFocused(web_view->web_contents());
++     }
++@@ -461,10 +591,10 @@
++     for (auto& contents_container_view : contents_container_views_) {
++       if (contents_container_view->actor_overlay_web_view() &&
++           contents_container_view->actor_overlay_web_view() == web_view &&
++-          GetInactiveContentsView() ==
++-              contents_container_view->contents_view()) {
+++          contents_container_view->GetVisible() &&
+++          GetActiveContentsView() != contents_container_view->contents_view()) {
++         return delegate_->WebContentsFocused(
++-            GetInactiveContentsView()->web_contents());
+++            contents_container_view->contents_view()->web_contents());
++       }
++     }
++   }
++@@ -475,10 +605,10 @@
++     for (auto& contents_container_view : contents_container_views_) {
++       if (contents_container_view->new_tab_footer_view() &&
++           contents_container_view->new_tab_footer_view() == web_view &&
++-          GetInactiveContentsView() ==
++-              contents_container_view->contents_view()) {
+++          contents_container_view->GetVisible() &&
+++          GetActiveContentsView() != contents_container_view->contents_view()) {
++         return delegate_->WebContentsFocused(
++-            GetInactiveContentsView()->web_contents());
+++            contents_container_view->contents_view()->web_contents());
++       }
++     }
++   }
++@@ -488,7 +618,7 @@
++     ContentsContainerView* container,
++     views::WebView* web_view) {
++   if (IsInSplitView() && GetWidget()->IsVisible()) {
++-    if (GetInactiveContentsContainerView() == container) {
+++    if (container->GetVisible() && GetActiveContentsContainerView() != container) {
++       delegate_->WebContentsFocused(container->contents_view()->web_contents());
++     }
++   }
++@@ -522,6 +652,33 @@
++
++   if (IsInSplitView()) {
++     available_space.Inset(split_view_insets_);
+++  }
+++  if (flare_nested_layout_) {
+++    const auto geometry = flare_nested_layout_->Calculate(
+++        available_space.width(), available_space.height(),
+++        MultiContentsResizeArea::kHandleResizeAxisSize +
+++            2 * MultiContentsResizeArea::kHandleResizeAxisPadding);
+++    for (size_t i = 0; i < contents_container_views_.size(); ++i) {
+++      gfx::Rect bounds;
+++      if (i < geometry.pane_count) {
+++        const auto& pane = geometry.panes[i].bounds;
+++        bounds = gfx::Rect(available_space.x() + pane.x,
+++                           available_space.y() + pane.y,
+++                           pane.width, pane.height);
+++        // Views mirrors child x coordinates in RTL. Flare's tree uses physical
+++        // placement, so compensate once at this rendering boundary.
+++        bounds.set_x(GetMirroredXForRect(bounds));
+++      }
+++      layouts.child_layouts.emplace_back(contents_container_views_[i].get(),
+++                                         i < geometry.pane_count, bounds);
+++    }
+++    layouts.child_layouts.emplace_back(resize_area_.get(), false, gfx::Rect());
+++    layouts.child_layouts.emplace_back(drop_target_view_.get(), false, gfx::Rect());
+++    layouts.child_layouts.emplace_back(lens_overlay_view_.get(),
+++                                       lens_overlay_view_->GetVisible(),
+++                                       gfx::Rect(width, height));
+++    layouts.host_size = gfx::Size(width, height);
+++    return layouts;
++   }
++   ViewSizes sizes = GetViewSizes(available_space);
++
++@@ -559,7 +716,9 @@
++ }
++
++ void MultiContentsView::BeforeApplyLayout(const views::ProposedLayout& layout) {
++-  if (!target_content_bounds_) {
+++  // The legacy animation clipping calculation assumes one horizontal divider.
+++  // Until per-leaf clipping is integrated, nested panes use their real bounds.
+++  if (!target_content_bounds_ || flare_nested_layout_) {
++     for (auto& contents : contents_container_views_) {
++       contents->SetTargetContentBounds(std::nullopt);
++     }
++@@ -815,6 +974,10 @@
++ }
++
++ bool MultiContentsView::IsDragAndDropEnabled() const {
+++  // Legacy drag/drop constructs a two-member collection.
+++  if (flare_nested_layout_) {
+++    return false;
+++  }
++   // Split view drag and drop is only supported on normal browser types.
++   if (!browser_view_->GetIsNormalType() || !is_drag_drop_pref_enabled_) {
++     return false;
++diff --git chrome/browser/ui/views/frame/multi_contents_view.h chrome/browser/ui/views/frame/multi_contents_view.h
++--- chrome/browser/ui/views/frame/multi_contents_view.h
+++++ chrome/browser/ui/views/frame/multi_contents_view.h
++@@ -17,6 +17,7 @@
++ #include "chrome/browser/ui/views/frame/contents_container_view.h"
++ #include "components/prefs/pref_change_registrar.h"
++ #include "components/split_tabs/split_tab_visual_data.h"
+++#include "components/split_tabs/flare_nested_layout.h"
++ #include "ui/base/interaction/element_identifier.h"
++ #include "ui/base/metadata/metadata_header_macros.h"
++ #include "ui/gfx/geometry/rounded_corners_f.h"
++@@ -115,6 +116,19 @@
++   // either 0 or 1 as we currently only support two contents. If |index| is 1
++   // and we are not currently in a split view, displays the split views.
++   void SetWebContentsAtIndex(content::WebContents* web_contents, int index);
+++
+++  // Renderer seam only: no tab membership or persistence mutation. No CEF
+++  // capability advertises this until BrowserView and split lifecycle consumers
+++  // support nested collections. The explicit prototype switch is also required.
+++  struct FlarePaneBinding {
+++    split_tabs::FlareNestedLayout::Key key;
+++    content::WebContents* contents;
+++  };
+++  bool SetFlareNestedLayout(const split_tabs::FlareNestedLayout& layout,
+++                          std::span<const FlarePaneBinding> bindings,
+++                          split_tabs::FlareNestedLayout::Key active_key,
+++                          uint64_t expected_generation);
+++  uint64_t flare_layout_generation() const { return flare_layout_generation_; }
++
++   // Sets the index of the active contents view within contents_views_.
++   void SetActiveIndex(int index);
++@@ -260,6 +274,8 @@
++       const gfx::Rect& available_space,
++       views::ProposedLayout::ChildLayoutList& child_layouts) const;
++
+++  void RegisterContentsContainer(ContentsContainerView* container);
+++
++   int GetInactiveIndex() const;
++
++   void OnWebContentsFocused(views::WebView*);
++@@ -324,6 +340,9 @@
++
++   // The index in contents_views_ of the active contents view.
++   int active_index_ = 0;
+++
+++  std::optional<split_tabs::FlareNestedLayout> flare_nested_layout_;
+++  uint64_t flare_layout_generation_ = 0;
++
++   // Current ratio of |contents_views_|'s first ContentsContainerView's width /
++   // overall contents view width.
++diff --git components/split_tabs/BUILD.gn components/split_tabs/BUILD.gn
++--- components/split_tabs/BUILD.gn
+++++ components/split_tabs/BUILD.gn
++@@ -4,6 +4,7 @@
++
++ source_set("split_tabs") {
++   sources = [
+++    "flare_nested_layout.h",
++     "split_tab_id.h",
++     "split_tab_visual_data.cc",
++     "split_tab_visual_data.h",
++diff --git components/split_tabs/flare_nested_layout.h components/split_tabs/flare_nested_layout.h
++new file mode 100644
++--- /dev/null
+++++ components/split_tabs/flare_nested_layout.h
++@@ -0,0 +1,212 @@
+++// Copyright 2026 The Chromium Authors
+++// Use of this source code is governed by a BSD-style license that can be
+++// found in the LICENSE file.
+++
+++#ifndef COMPONENTS_SPLIT_TABS_FLARE_NESTED_LAYOUT_H_
+++#define COMPONENTS_SPLIT_TABS_FLARE_NESTED_LAYOUT_H_
+++
+++#include <algorithm>
+++#include <array>
+++#include <cmath>
+++#include <cstddef>
+++#include <cstdint>
+++#include <optional>
+++#include <span>
+++
+++namespace split_tabs {
+++
+++// Runtime projection of Flare's SplitNode: physical axes, ordered n-ary children,
+++// positive relative weights, and stable leaf/branch identities. No persistence,
+++// WebContents ownership, browser IDs, or tab indices live in this value.
+++// Input is bounded before traversing: four leaves imply at most seven nodes.
+++class FlareNestedLayout {
+++ public:
+++  static constexpr size_t kMaxLeaves = 4;
+++  static constexpr size_t kMaxNodes = 2 * kMaxLeaves - 1;
+++  using Key = uint64_t;
+++  enum class Axis { kHorizontal, kVertical };
+++  struct Node {
+++    Key key = 0;
+++    Axis axis = Axis::kHorizontal;
+++    size_t child_count = 0;  // Zero denotes a leaf.
+++    std::array<size_t, kMaxLeaves> children{};
+++    std::array<double, kMaxLeaves> weights{};
+++    bool operator==(const Node&) const = default;
+++  };
+++  struct Rect {
+++    int x = 0;
+++    int y = 0;
+++    int width = 0;
+++    int height = 0;
+++    bool operator==(const Rect&) const = default;
+++  };
+++  struct Pane {
+++    Key key = 0;
+++    Rect bounds;
+++  };
+++  struct Divider {
+++    Key branch = 0;
+++    size_t before_child = 0;
+++    Axis axis = Axis::kHorizontal;
+++    Rect bounds;
+++  };
+++  struct Geometry {
+++    std::array<Pane, kMaxLeaves> panes{};
+++    size_t pane_count = 0;
+++    std::array<Divider, kMaxLeaves - 1> dividers{};
+++    size_t divider_count = 0;
+++  };
+++
+++  // Node zero is the root. Every node must be reached exactly once, every key
+++  // must be nonzero and unique, and expected_leaves must match tree order.
+++  // Malformed graphs, unused nodes, non-finite weights, unary branches, and
+++  // incomplete member lists fail before a renderer or tab model is mutated.
+++  static std::optional<FlareNestedLayout> Create(
+++      std::span<const Node> nodes, std::span<const Key> expected_leaves) {
+++    if (nodes.size() < 3 || nodes.size() > kMaxNodes ||
+++        expected_leaves.size() < 2 || expected_leaves.size() > kMaxLeaves) {
+++      return std::nullopt;
+++    }
+++    FlareNestedLayout layout;
+++    layout.node_count_ = nodes.size();
+++    std::copy(nodes.begin(), nodes.end(), layout.nodes_.begin());
+++    std::array<bool, kMaxNodes> visited{};
+++    size_t leaves = 0;
+++    if (!layout.Validate(0, 0, visited, expected_leaves, leaves) ||
+++        leaves != expected_leaves.size() ||
+++        std::count(visited.begin(), visited.end(), true) !=
+++            static_cast<int>(nodes.size())) {
+++      return std::nullopt;
+++    }
+++    // Ignore unused wire slots when comparing validated values.
+++    for (size_t i = 0; i < layout.node_count_; ++i) {
+++      auto& node = layout.nodes_[i];
+++      if (!node.child_count) {
+++        node.axis = Axis::kHorizontal;
+++      }
+++      for (size_t j = node.child_count; j < kMaxLeaves; ++j) {
+++        node.children[j] = 0;
+++        node.weights[j] = 0;
+++      }
+++    }
+++    layout.leaf_count_ = leaves;
+++    std::copy(expected_leaves.begin(), expected_leaves.end(),
+++              layout.leaves_.begin());
+++    return layout;
+++  }
+++
+++  std::span<const Key> leaves() const {
+++    return std::span(leaves_).first(leaf_count_);
+++  }
+++  std::span<const Node> nodes() const {
+++    return std::span(nodes_).first(node_count_);
+++  }
+++
+++  // Each branch partitions its rectangle exactly, including dividers. All
+++  // coordinates are physical; a renderer must not mirror this a second time in
+++  // RTL. Tiny windows shrink gaps before allowing negative child dimensions.
+++  Geometry Calculate(int width, int height, int divider_size) const {
+++    Geometry result;
+++    Place(0, {0, 0, std::max(0, width), std::max(0, height)},
+++          std::max(0, divider_size), result);
+++    return result;
+++  }
+++
+++  bool operator==(const FlareNestedLayout&) const = default;
+++
+++ private:
+++  FlareNestedLayout() = default;
+++
+++  bool Validate(size_t index, size_t depth,
+++                std::array<bool, kMaxNodes>& visited,
+++                std::span<const Key> expected, size_t& leaves) const {
+++    if (index >= node_count_ || depth >= kMaxLeaves || visited[index]) {
+++      return false;
+++    }
+++    const auto& node = nodes_[index];
+++    if (!node.key || (node.axis != Axis::kHorizontal &&
+++                      node.axis != Axis::kVertical)) {
+++      return false;
+++    }
+++    for (size_t i = 0; i < node_count_; ++i) {
+++      if (visited[i] && nodes_[i].key == node.key) {
+++        return false;
+++      }
+++    }
+++    visited[index] = true;
+++    if (!node.child_count) {
+++      return leaves < expected.size() && expected[leaves++] == node.key;
+++    }
+++    if (node.child_count < 2 || node.child_count > kMaxLeaves) {
+++      return false;
+++    }
+++    for (size_t child = 0; child < node.child_count; ++child) {
+++      if (!std::isfinite(node.weights[child]) || node.weights[child] <= 0 ||
+++          !Validate(node.children[child], depth + 1, visited, expected, leaves)) {
+++        return false;
+++      }
+++    }
+++    return true;
+++  }
+++
+++  void Place(size_t index, Rect rect, int gap, Geometry& result) const {
+++    const auto& node = nodes_[index];
+++    if (!node.child_count) {
+++      result.panes[result.pane_count++] = {node.key, rect};
+++      return;
+++    }
+++    const bool horizontal = node.axis == Axis::kHorizontal;
+++    const int extent = horizontal ? rect.width : rect.height;
+++    const int local_gap =
+++        std::min(gap, extent / static_cast<int>(node.child_count - 1));
+++    const int usable = extent - local_gap * static_cast<int>(node.child_count - 1);
+++    const double scale = *std::max_element(
+++        node.weights.begin(), node.weights.begin() + node.child_count);
+++    double total = 0;
+++    for (size_t child = 0; child < node.child_count; ++child) {
+++      total += node.weights[child] / scale;
+++    }
+++    double cumulative = 0;
+++    int previous = 0;
+++    for (size_t child = 0; child < node.child_count; ++child) {
+++      cumulative += node.weights[child] / scale;
+++      const int end = child + 1 == node.child_count
+++                          ? usable
+++                          : std::clamp(static_cast<int>(
+++                                           std::floor(usable * (cumulative / total))),
+++                                       previous, usable);
+++      Rect bounds = rect;
+++      const int offset = previous + local_gap * static_cast<int>(child);
+++      if (horizontal) {
+++        bounds.x += offset;
+++        bounds.width = end - previous;
+++      } else {
+++        bounds.y += offset;
+++        bounds.height = end - previous;
+++      }
+++      Place(node.children[child], bounds, gap, result);
+++      if (child + 1 < node.child_count) {
+++        Rect divider = rect;
+++        if (horizontal) {
+++          divider.x = bounds.x + bounds.width;
+++          divider.width = local_gap;
+++        } else {
+++          divider.y = bounds.y + bounds.height;
+++          divider.height = local_gap;
+++        }
+++        result.dividers[result.divider_count++] =
+++            {node.key, child + 1, node.axis, divider};
+++      }
+++      previous = end;
+++    }
+++  }
+++
+++  std::array<Node, kMaxNodes> nodes_{};
+++  size_t node_count_ = 0;
+++  std::array<Key, kMaxLeaves> leaves_{};
+++  size_t leaf_count_ = 0;
+++};
+++
+++}  // namespace split_tabs
+++
+++#endif  // COMPONENTS_SPLIT_TABS_FLARE_NESTED_LAYOUT_H_

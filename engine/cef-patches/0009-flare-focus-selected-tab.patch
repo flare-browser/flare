@@ -1,0 +1,26 @@
+diff --git a/libcef/browser/chrome/chrome_browser_host_impl.cc b/libcef/browser/chrome/chrome_browser_host_impl.cc
+--- a/libcef/browser/chrome/chrome_browser_host_impl.cc
++++ b/libcef/browser/chrome/chrome_browser_host_impl.cc
+@@ -161,15 +161,18 @@
+     return;
+   }
+ 
+-  if (platform_delegate_) {
+-    platform_delegate_->SetFocus(true);
+-  }
+-
++  // Chrome-style Views resolves the active contents WebView when focusing.
++  // Select this browser first so focus and OnGotFocus refer to its contents,
++  // rather than to the previously active tab.
+   if (browser_) {
+     const int tab_index = GetCurrentTabIndex();
+     if (tab_index != TabStripModel::kNoTab) {
+       chrome::SelectNumberedTab(browser_, tab_index);
+     }
++  }
++
++  if (platform_delegate_) {
++    platform_delegate_->SetFocus(true);
+   }
+ }
+ 

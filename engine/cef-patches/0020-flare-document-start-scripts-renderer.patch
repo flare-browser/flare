@@ -1,0 +1,549 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index d449308..5551996 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -572,6 +572,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/flare_minimum_font.cc",
+     "libcef/browser/chrome/flare_minimum_font.h",
+     "libcef/browser/chrome/flare_frame_scripts.cc",
++    "libcef/browser/chrome/flare_frame_scripts.h",
+     "libcef/browser/chrome/flare_downloads.cc",
+     "libcef/browser/chrome/flare_webstore_install.cc",
+     "libcef/browser/chrome/flare_split_actions.cc",
+diff --git a/libcef/browser/browser_manager.cc b/libcef/browser/browser_manager.cc
+index a9ba929..937e7c9 100644
+--- a/libcef/browser/browser_manager.cc
++++ b/libcef/browser/browser_manager.cc
+@@ -4,7 +4,11 @@
+ 
+ #include "cef/libcef/browser/browser_manager.h"
+ 
++#include <stdio.h>
++#include <stdlib.h>
++
+ #include "cef/libcef/browser/browser_info_manager.h"
++#include "cef/libcef/browser/chrome/flare_frame_scripts.h"
+ #include "cef/libcef/browser/origin_whitelist_impl.h"
+ #include "cef/libcef/common/frame_util.h"
+ #include "content/public/browser/render_process_host.h"
+@@ -58,3 +62,18 @@ void CefBrowserManager::GetNewBrowserInfo(
+                                           render_frame_token),
+       std::move(callback));
+ }
++
++void CefBrowserManager::GetDocumentStartScripts(
++    int32_t browser_id,
++    cef::mojom::BrowserManager::GetDocumentStartScriptsCallback callback) {
++  std::vector<cef::mojom::DocumentStartScriptPtr> scripts;
++  for (auto& entry : flare::DocumentStartScriptsForBrowser(browser_id)) {
++    scripts.push_back(cef::mojom::DocumentStartScript::New(
++        entry.id, entry.world_id, std::move(entry.script)));
++  }
++  if (getenv("FLARE_DOCSTART_DEBUG")) {
++    fprintf(stderr, "Flare docstart: GetDocumentStartScripts(browser %d) -> %zu\n",
++            browser_id, scripts.size());
++  }
++  std::move(callback).Run(std::move(scripts));
++}
+diff --git a/libcef/browser/browser_manager.h b/libcef/browser/browser_manager.h
+index f3c8baa..3c0170b 100644
+--- a/libcef/browser/browser_manager.h
++++ b/libcef/browser/browser_manager.h
+@@ -49,6 +49,10 @@ class CefBrowserManager : public cef::mojom::BrowserManager {
+   void GetNewBrowserInfo(
+       const blink::LocalFrameToken& render_frame_token,
+       cef::mojom::BrowserManager::GetNewBrowserInfoCallback callback) override;
++  void GetDocumentStartScripts(
++      int32_t browser_id,
++      cef::mojom::BrowserManager::GetDocumentStartScriptsCallback callback)
++      override;
+ 
+   // The process ID of the renderer.
+   const content::ChildProcessId render_process_id_;
+diff --git a/libcef/browser/chrome/flare_frame_scripts.cc b/libcef/browser/chrome/flare_frame_scripts.cc
+index 6761412..656d135 100644
+--- a/libcef/browser/chrome/flare_frame_scripts.cc
++++ b/libcef/browser/chrome/flare_frame_scripts.cc
+@@ -1,22 +1,28 @@
+ // Copyright 2026 Flare. Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ //
+-// Scripts for every frame of a page, including cross-site (out-of-process)
+-// frames, without a DevTools auto-attach session (Target.setAutoAttach with
+-// waitForDebuggerOnStart hung page loads when the client did not resume the
+-// frames). The browser process sees every frame navigation of a WebContents,
+-// whatever process the frame lives in, and runs the scripts in an isolated
+-// world of the committed document with
+-// RenderFrameHost::ExecuteJavaScriptInIsolatedWorld.
++// Document-start scripts for every frame of a page, including cross-site
++// (out-of-process) frames, without a DevTools auto-attach session
++// (Target.setAutoAttach with waitForDebuggerOnStart hung page loads when the
++// client did not resume the frames).
+ //
+-// This is NOT a document-start guarantee. The earliest browser-side point is
+-// DidFinishNavigation, i.e. after the renderer committed the new document; the
+-// document's parser may already have run inline scripts by the time the
+-// request arrives (the request is sent on the frame's own pipe, right after
+-// the commit acknowledgement). ReadyToCommitNavigation is earlier but its
+-// frame still holds the initial empty document, which the commit replaces, so
+-// a script sent then would be lost. Exported from the framework for Flare alone
+-// (not part of CEF's API); call on the browser process UI thread.
++// Registrations live here, in the browser process, keyed by browser id. The
++// scripts run in the renderer: ChromeContentRendererClientCef::
++// RunScriptsAtDocumentStart (libcef/renderer/render_manager.cc,
++// CefRenderManager::RunDocumentStartScripts) asks for the page's scripts with
++// the synchronous BrowserManager.GetDocumentStartScripts Mojo call and runs
++// them with WebLocalFrame::ExecuteScriptInIsolatedWorld in the frame's own
++// process, right after the parser inserted the document element and before
++// any other node or script of the document. This
++// replaces the former browser-side injection from DidFinishNavigation, which
++// ran after the commit and could lose to inline scripts. Exported from the
++// framework for Flare alone (not part of CEF's API); call on the browser process
++// UI thread. With the environment variable FLARE_DOCSTART_DEBUG set (inherited
++// by the helper processes) registrations, requests and runs are logged to
++// stderr as "Flare docstart: ...".
++
++#include <stdio.h>
++#include <stdlib.h>
+ 
+ #include <map>
+ #include <memory>
+@@ -27,19 +33,17 @@
+ #include "base/no_destructor.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/supports_user_data.h"
++#include "base/synchronization/lock.h"
+ #include "cef/include/internal/cef_export.h"
+ #include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/chrome/flare_frame_scripts.h"
+ #include "cef/libcef/browser/thread_util.h"
+-#include "content/public/browser/navigation_handle.h"
+-#include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/web_contents.h"
+-#include "content/public/browser/web_contents_observer.h"
+ #include "content/public/common/isolated_world_ids.h"
+-#include "url/gurl.h"
+ 
+ namespace {
+ 
+-// Isolated worlds that browser-side injection may use are 1..ISOLATED_WORLD_ID_MAX
++// Isolated worlds usable by embedder scripts are 1..ISOLATED_WORLD_ID_MAX
+ // (content::ISOLATED_WORLD_ID_MAX). Chrome itself uses 2..5 (translate,
+ // indigo, chrome-internal, AppleScript), so Flare gets 6..11: six named worlds.
+ constexpr int kFirstWorld = 6;
+@@ -62,93 +66,99 @@ int WorldIdForName(const std::string& name) {
+   return next;
+ }
+ 
+-class FrameScripts : public content::WebContentsObserver,
+-                     public base::SupportsUserData::Data {
++// Registrations by browser id. Written on the UI thread, read on the IO
++// thread by the renderer's synchronous request, hence the lock.
++class Store {
+  public:
+-  explicit FrameScripts(content::WebContents* contents)
+-      : content::WebContentsObserver(contents) {}
++  static Store& Get() {
++    static base::NoDestructor<Store> store;
++    return *store;
++  }
+ 
+-  int Add(std::u16string script, int world) {
+-    for (const Entry& entry : entries_) {
+-      if (entry.world == world && entry.script == script) {
++  int Add(int browser_id, std::u16string script, int world) {
++    base::AutoLock lock(lock_);
++    auto& entries = entries_[browser_id];
++    for (const flare::DocumentStartScript& entry : entries) {
++      if (entry.world_id == world && entry.script == script) {
+         return entry.id;
+       }
+     }
+-    entries_.push_back({next_id_, world, std::move(script)});
+-    return next_id_++;
++    const int id = next_id_++;
++    entries.push_back({id, world, std::move(script)});
++    return id;
+   }
+ 
+-  bool Remove(int id) {
+-    for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+-      if (it->id == id) {
+-        entries_.erase(it);
++  bool Remove(int browser_id, int id) {
++    base::AutoLock lock(lock_);
++    auto it = entries_.find(browser_id);
++    if (it == entries_.end()) {
++      return false;
++    }
++    auto& entries = it->second;
++    for (auto entry = entries.begin(); entry != entries.end(); ++entry) {
++      if (entry->id == id) {
++        entries.erase(entry);
+         return true;
+       }
+     }
+     return false;
+   }
+ 
+-  // content::WebContentsObserver:
+-  void DidFinishNavigation(content::NavigationHandle* handle) override {
+-    if (entries_.empty() || !handle->HasCommitted() ||
+-        handle->IsSameDocument() || handle->IsErrorPage()) {
+-      return;
+-    }
+-    const GURL& url = handle->GetURL();
+-    if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) {
+-      return;
+-    }
+-    content::RenderFrameHost* frame = handle->GetRenderFrameHost();
+-    if (!frame || !frame->IsRenderFrameLive()) {
+-      return;
+-    }
+-    for (const Entry& entry : entries_) {
+-      frame->ExecuteJavaScriptInIsolatedWorld(
+-          entry.script, content::RenderFrameHost::JavaScriptResultCallback(),
+-          entry.world);
+-    }
++  void Clear(int browser_id) {
++    base::AutoLock lock(lock_);
++    entries_.erase(browser_id);
++  }
++
++  std::vector<flare::DocumentStartScript> Get(int browser_id) {
++    base::AutoLock lock(lock_);
++    auto it = entries_.find(browser_id);
++    return it == entries_.end() ? std::vector<flare::DocumentStartScript>()
++                                : it->second;
+   }
+ 
+  private:
+-  struct Entry {
+-    int id;
+-    int world;
+-    std::u16string script;
+-  };
++  friend class base::NoDestructor<Store>;
++  Store() = default;
+ 
+-  std::vector<Entry> entries_;
++  base::Lock lock_;
++  std::map<int, std::vector<flare::DocumentStartScript>> entries_;
+   int next_id_ = 1;
+ };
+ 
+-FrameScripts* ScriptsFor(int browser_id, bool create) {
+-  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
+-  content::WebContents* contents = host ? host->GetWebContents() : nullptr;
+-  if (!contents) {
+-    return nullptr;
+-  }
+-  auto* existing = static_cast<FrameScripts*>(contents->GetUserData(kKey));
+-  if (existing || !create) {
+-    return existing;
+-  }
+-  auto created = std::make_unique<FrameScripts>(contents);
+-  FrameScripts* raw = created.get();
+-  contents->SetUserData(kKey, std::move(created));
+-  return raw;
+-}
++// Ties the registrations to the page: they disappear with its WebContents.
++class PageScripts : public base::SupportsUserData::Data {
++ public:
++  explicit PageScripts(int browser_id) : browser_id_(browser_id) {}
++  ~PageScripts() override { Store::Get().Clear(browser_id_); }
++
++ private:
++  const int browser_id_;
++};
+ 
+ }  // namespace
+ 
++namespace flare {
++
++std::vector<DocumentStartScript> DocumentStartScriptsForBrowser(
++    int browser_id) {
++  return Store::Get().Get(browser_id);
++}
++
++}  // namespace flare
++
+ // Runs `script` (UTF-8 JavaScript) in the isolated world named `world_name`
+-// (null or empty = "flare") of every frame of the page of `browser_id` that
+-// commits a cross-document navigation to an http, https or file URL from now
+-// on: main frame, same-site and cross-site subframes. Isolated worlds see the
+-// page's DOM but not its JavaScript globals; there are six named worlds per
+-// process, a seventh name fails. The script is not run in frames that already
+-// exist and not in error pages. It runs after the commit, not at document
+-// start (see the file comment), once per committed document. Adding the same
+-// script to the same world again returns the existing id. Returns an id > 0
+-// to pass to flare_remove_document_start_script, or 0 for an unknown browser,
+-// an empty script or no free world.
++// (null or empty = "flare") of every document of the page of `browser_id` that
++// is created from now on in a frame whose URL is http, https or file: the main
++// frame and every same-site or cross-site subframe, in whatever process it
++// lives. It runs in the renderer when the parser inserts the document element, before
++// the parser processes any content, so before any script of the page. Isolated
++// worlds see the page's DOM but not its JavaScript globals (they cannot patch
++// page APIs); there are six named worlds per process, a seventh name fails.
++// Not run: in documents that already exist, in about:blank/srcdoc/blob/data
++// subframes, and in error pages. Adding the same script to the same world
++// again returns the existing id. Returns an id > 0 to pass to
++// flare_remove_document_start_script, or 0 for an unknown browser, an empty
++// script or no free world.
+ extern "C" CEF_EXPORT int flare_add_document_start_script_for_all_frames(
+     int browser_id,
+     const char* script,
+@@ -157,13 +167,25 @@ extern "C" CEF_EXPORT int flare_add_document_start_script_for_all_frames(
+   if (!script || !*script) {
+     return 0;
+   }
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents = host ? host->GetWebContents() : nullptr;
++  if (!contents) {
++    return 0;
++  }
+   const int world =
+       WorldIdForName(world_name && *world_name ? world_name : "flare");
+   if (!world) {
+     return 0;
+   }
+-  FrameScripts* scripts = ScriptsFor(browser_id, /*create=*/true);
+-  return scripts ? scripts->Add(base::UTF8ToUTF16(script), world) : 0;
++  if (!contents->GetUserData(kKey)) {
++    contents->SetUserData(kKey, std::make_unique<PageScripts>(browser_id));
++  }
++  const int id = Store::Get().Add(browser_id, base::UTF8ToUTF16(script), world);
++  if (getenv("FLARE_DOCSTART_DEBUG")) {
++    fprintf(stderr, "Flare docstart: add script %d browser %d world %d\n", id,
++            browser_id, world);
++  }
++  return id;
+ }
+ 
+ // Stops running the script `id` returned for `browser_id` in later documents;
+@@ -171,6 +193,5 @@ extern "C" CEF_EXPORT int flare_add_document_start_script_for_all_frames(
+ extern "C" CEF_EXPORT int flare_remove_document_start_script(int browser_id,
+                                                            int id) {
+   CEF_REQUIRE_UIT_RETURN(0);
+-  FrameScripts* scripts = ScriptsFor(browser_id, /*create=*/false);
+-  return scripts && scripts->Remove(id) ? 1 : 0;
++  return Store::Get().Remove(browser_id, id) ? 1 : 0;
+ }
+diff --git a/libcef/browser/chrome/flare_frame_scripts.h b/libcef/browser/chrome/flare_frame_scripts.h
+new file mode 100644
+index 0000000..4cbe22b
+--- /dev/null
++++ b/libcef/browser/chrome/flare_frame_scripts.h
+@@ -0,0 +1,27 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#ifndef CEF_LIBCEF_BROWSER_CHROME_FLARE_FRAME_SCRIPTS_H_
++#define CEF_LIBCEF_BROWSER_CHROME_FLARE_FRAME_SCRIPTS_H_
++
++#include <string>
++#include <vector>
++
++namespace flare {
++
++struct DocumentStartScript {
++  int id = 0;
++  // Isolated world id (content::ISOLATED_WORLD_ID_MAX bounds it).
++  int world_id = 0;
++  std::u16string script;
++};
++
++// The scripts registered for `browser_id` with
++// flare_add_document_start_script_for_all_frames, in registration order. Safe on
++// any thread: the renderer asks for them with a synchronous Mojo call that is
++// served on the browser process IO thread.
++std::vector<DocumentStartScript> DocumentStartScriptsForBrowser(int browser_id);
++
++}  // namespace flare
++
++#endif  // CEF_LIBCEF_BROWSER_CHROME_FLARE_FRAME_SCRIPTS_H_
+diff --git a/libcef/common/mojom/cef.mojom b/libcef/common/mojom/cef.mojom
+index 46aa48d..6afc093 100644
+--- a/libcef/common/mojom/cef.mojom
++++ b/libcef/common/mojom/cef.mojom
+@@ -128,6 +128,14 @@ struct NewBrowserInfo {
+   mojo_base.mojom.DictionaryValue? extra_info;
+ };
+ 
++// Structure returned by GetDocumentStartScripts().
++struct DocumentStartScript {
++  int32 id;
++  // Isolated world to run the script in.
++  int32 world_id;
++  mojo_base.mojom.String16 script;
++};
++
+ // Interface for communicating with browser management in the browser process.
+ interface BrowserManager {
+   // Retrieve info for a new RenderThread.
+@@ -138,6 +146,13 @@ interface BrowserManager {
+   [Sync]
+   GetNewBrowserInfo(blink.mojom.LocalFrameToken render_frame_token) =>
+       (NewBrowserInfo info);
++
++  // Flare: retrieve the scripts registered for |browser_id| with
++  // flare_add_document_start_script_for_all_frames. Asked for every new document
++  // so that the scripts run before any page script.
++  [Sync]
++  GetDocumentStartScripts(int32 browser_id) =>
++      (array<DocumentStartScript> scripts);
+ };
+ 
+ // Interface for communicating with browser management to the render process.
+diff --git a/libcef/renderer/chrome/chrome_content_renderer_client_cef.cc b/libcef/renderer/chrome/chrome_content_renderer_client_cef.cc
+index 1cb197c..fc3d7c8 100644
+--- a/libcef/renderer/chrome/chrome_content_renderer_client_cef.cc
++++ b/libcef/renderer/chrome/chrome_content_renderer_client_cef.cc
+@@ -64,6 +64,14 @@ void ChromeContentRendererClientCef::RenderFrameCreated(
+   ChromeContentRendererClient::RenderFrameCreated(render_frame);
+ }
+ 
++// Flare: document-start scripts (see CefRenderManager::RunDocumentStartScripts).
++// They run first because the base class may invalidate the frame.
++void ChromeContentRendererClientCef::RunScriptsAtDocumentStart(
++    content::RenderFrame* render_frame) {
++  render_manager_->RunDocumentStartScripts(render_frame);
++  ChromeContentRendererClient::RunScriptsAtDocumentStart(render_frame);
++}
++
+ void ChromeContentRendererClientCef::WebViewCreated(
+     blink::WebView* web_view,
+     bool was_created_by_renderer,
+diff --git a/libcef/renderer/chrome/chrome_content_renderer_client_cef.h b/libcef/renderer/chrome/chrome_content_renderer_client_cef.h
+index 7275eae..0e5a431 100644
+--- a/libcef/renderer/chrome/chrome_content_renderer_client_cef.h
++++ b/libcef/renderer/chrome/chrome_content_renderer_client_cef.h
+@@ -46,6 +46,7 @@ class ChromeContentRendererClientCef : public ChromeContentRendererClient {
+   void WebViewCreated(blink::WebView* web_view,
+                       bool was_created_by_renderer,
+                       const url::Origin* outermost_origin) override;
++  void RunScriptsAtDocumentStart(content::RenderFrame* render_frame) override;
+   void DevToolsAgentAttached() override;
+   void DevToolsAgentDetached() override;
+   void ExposeInterfacesToBrowser(mojo::BinderMap* binders) override;
+diff --git a/libcef/renderer/render_manager.cc b/libcef/renderer/render_manager.cc
+index 5012d60..10b55bd 100644
+--- a/libcef/renderer/render_manager.cc
++++ b/libcef/renderer/render_manager.cc
+@@ -4,6 +4,10 @@
+ 
+ #include "cef/libcef/renderer/render_manager.h"
+ 
++#include <stdio.h>
++#include <stdlib.h>
++#include <unistd.h>
++
+ #include <tuple>
+ 
+ #include "build/build_config.h"
+@@ -38,12 +42,15 @@
+ #include "mojo/public/cpp/bindings/binder_map.h"
+ #include "services/network/public/mojom/cors_origin_pattern.mojom.h"
+ #include "third_party/blink/public/platform/web_string.h"
++#include "third_party/blink/public/web/web_script_source.h"
++#include "third_party/blink/public/web/web_document.h"
+ #include "third_party/blink/public/platform/web_url.h"
+ #include "third_party/blink/public/web/web_frame.h"
+ #include "third_party/blink/public/web/web_local_frame.h"
+ #include "third_party/blink/public/web/web_security_policy.h"
+ #include "third_party/blink/public/web/web_view.h"
+ #include "third_party/blink/public/web/web_view_observer.h"
++#include "url/gurl.h"
+ 
+ namespace {
+ 
+@@ -125,6 +132,60 @@ void CefRenderManager::WebViewCreated(
+   MaybeCreateBrowser(web_view, render_frame, browser_created, config);
+ }
+ 
++std::vector<cef::mojom::DocumentStartScriptPtr>
++CefRenderManager::GetDocumentStartScripts(int browser_id) {
++  std::vector<cef::mojom::DocumentStartScriptPtr> scripts;
++  GetBrowserManager()->GetDocumentStartScripts(browser_id, &scripts);
++  return scripts;
++}
++
++// Flare: runs the page's document-start scripts in |render_frame|'s new
++// document. Called from ContentRendererClient::RunScriptsAtDocumentStart,
++// which the HTML parser (and the XML parsers) invoke right after the document
++// element was inserted: before any other node exists and before any script of
++// the document, and where running JavaScript is allowed. (The earlier
++// RenderFrameObserver::DidCreateDocumentElement is not: it runs in a
++// ScriptForbiddenScope, where an isolated-world script is silently not run.)
++// The frame may be invalidated by the scripts.
++void CefRenderManager::RunDocumentStartScripts(
++    content::RenderFrame* render_frame) {
++  static const bool debug = !!getenv("FLARE_DOCSTART_DEBUG");
++  blink::WebLocalFrame* frame = render_frame->GetWebFrame();
++  const GURL url = frame->GetDocument().Url();
++  if (debug) {
++    fprintf(stderr, "Flare docstart[%d]: RunScriptsAtDocumentStart url=%s main=%d\n",
++            static_cast<int>(getpid()), url.possibly_invalid_spec().c_str(),
++            frame->Parent() == nullptr);
++  }
++  if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) {
++    return;
++  }
++  CefRefPtr<CefBrowserImpl> browser = GetBrowserForMainFrame(frame->Top());
++  if (!browser) {
++    if (debug) {
++      fprintf(stderr, "Flare docstart[%d]: no browser for the top frame\n",
++              static_cast<int>(getpid()));
++    }
++    return;
++  }
++  const auto scripts = GetDocumentStartScripts(browser->GetIdentifier());
++  if (debug) {
++    fprintf(stderr, "Flare docstart[%d]: browser %d has %zu scripts\n",
++            static_cast<int>(getpid()), browser->GetIdentifier(),
++            scripts.size());
++  }
++  for (const auto& entry : scripts) {
++    frame->ExecuteScriptInIsolatedWorld(
++        entry->world_id,
++        blink::WebScriptSource(blink::WebString::FromUtf16(entry->script)),
++        blink::BackForwardCacheAware::kAllow);
++    if (debug) {
++      fprintf(stderr, "Flare docstart[%d]: ran script %d in world %d\n",
++              static_cast<int>(getpid()), entry->id, entry->world_id);
++    }
++  }
++}
++
+ void CefRenderManager::DevToolsAgentAttached() {
+   ++devtools_agent_count_;
+ }
+diff --git a/libcef/renderer/render_manager.h b/libcef/renderer/render_manager.h
+index c6dc124..bea1b39 100644
+--- a/libcef/renderer/render_manager.h
++++ b/libcef/renderer/render_manager.h
+@@ -9,6 +9,7 @@
+ #include <map>
+ #include <memory>
+ #include <optional>
++#include <vector>
+ 
+ #include "cef/include/internal/cef_ptr.h"
+ #include "cef/libcef/common/mojom/cef.mojom.h"
+@@ -48,6 +49,15 @@ class CefRenderManager : public cef::mojom::RenderManager {
+   // Returns this singleton instance of this class.
+   static CefRenderManager* Get();
+ 
++  // Flare: synchronously retrieves the document-start scripts registered for
++  // |browser_id| in the browser process.
++  std::vector<cef::mojom::DocumentStartScriptPtr> GetDocumentStartScripts(
++      int browser_id);
++
++  // Flare: runs the registered document-start scripts in the new document of
++  // |render_frame|; called from RunScriptsAtDocumentStart.
++  void RunDocumentStartScripts(content::RenderFrame* render_frame);
++
+   // Called from ContentRendererClient methods of the same name.
+   void RenderThreadConnected();
+   void RenderFrameCreated(content::RenderFrame* render_frame,

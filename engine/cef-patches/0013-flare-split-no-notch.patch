@@ -1,0 +1,30 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -945,4 +945,8 @@
+     # Flare: keep the colour CEF sets on the first render widget host view.
+     'name': 'flare_first_document_background',
+   },
++  {
++    # Flare: no split-pane outline cut-out while the mini toolbar is hidden.
++    'name': 'flare_split_no_notch',
++  },
+ ]
+diff --git a/patch/patches/flare_split_no_notch.patch b/patch/patches/flare_split_no_notch.patch
+new file mode 100644
+--- /dev/null
++++ b/patch/patches/flare_split_no_notch.patch
+@@ -0,0 +1,13 @@
++diff --git chrome/browser/ui/views/frame/contents_container_outline.cc chrome/browser/ui/views/frame/contents_container_outline.cc
++--- chrome/browser/ui/views/frame/contents_container_outline.cc
+++++ chrome/browser/ui/views/frame/contents_container_outline.cc
++@@ -141,8 +141,7 @@ void ContentsContainerOutline::OnPaint(gfx::Canvas* canvas) {
++   // Get the mini toolbar size if it's visible.
++   gfx::SizeF mini_toolbar_size;
++   const bool hide_mini_toolbar = is_active_ && is_highlighted_;
++-  if (!hide_mini_toolbar) {
++-    CHECK(mini_toolbar_.get());
+++  if (!hide_mini_toolbar && mini_toolbar_ && mini_toolbar_->GetVisible()) {
++     mini_toolbar_size = gfx::SizeF(mini_toolbar_->size());
++   }
++ 

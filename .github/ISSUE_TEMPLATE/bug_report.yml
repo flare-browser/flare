@@ -1,0 +1,22 @@
+name: Bug report
+description: Report a reproducible Flare problem using a disposable profile.
+body:
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Flare version, macOS version, architecture, and how you built it.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps, expected result, and actual result
+      description: Use a public or synthetic page. Do not include private browsing data, passwords, tokens, or personal screenshots.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Verification and evidence
+      description: Say whether it reproduces with a disposable FLARE_DATA_DIR. Include relevant errors and which checks actually ran.

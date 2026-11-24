@@ -1,0 +1,231 @@
+diff --git a/libcef/browser/chrome/flare_downloads.cc b/libcef/browser/chrome/flare_downloads.cc
+index 4b72e06..cf870a4 100644
+--- a/libcef/browser/chrome/flare_downloads.cc
++++ b/libcef/browser/chrome/flare_downloads.cc
+@@ -12,12 +12,20 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <string>
++#include <utility>
+ 
++#include "base/feature_list.h"
++#include "base/files/file.h"
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/functional/bind.h"
+ #include "base/json/json_writer.h"
++#include "base/task/thread_pool.h"
+ #include "base/values.h"
+ #include "cef/include/internal/cef_export.h"
+ #include "cef/libcef/browser/browser_host_base.h"
+ #include "cef/libcef/browser/thread_util.h"
++#include "components/download/public/common/download_features.h"
+ #include "components/download/public/common/download_interrupt_reasons.h"
+ #include "components/download/public/common/download_item.h"
+ #include "content/public/browser/browser_context.h"
+@@ -75,6 +83,97 @@ char* CopyForFlare(const std::string& text) {
+   return copy;
+ }
+ 
++// What flare_download_resume_info needs from a download item, copied on the UI
++// thread so the partial file can be examined on a worker thread without
++// touching the item again (it may be destroyed in between).
++struct ResumeFacts {
++  bool known = false;
++  std::string target_path;
++  base::FilePath path;
++  int64_t received_bytes = 0;
++  int64_t total_bytes = -1;
++  bool interrupted_or_paused = false;
++  bool can_resume = false;
++  std::string interrupt_reason;
++  bool has_validator = false;
++};
++
++ResumeFacts ReadResumeFacts(download::DownloadItem* item) {
++  ResumeFacts facts;
++  if (!item) {
++    return facts;
++  }
++  facts.known = true;
++  facts.target_path = item->GetTargetFilePath().AsUTF8Unsafe();
++  facts.path = item->GetFullPath();
++  facts.received_bytes = item->GetReceivedBytes();
++  facts.total_bytes = item->GetTotalBytes();
++  facts.interrupted_or_paused =
++      item->GetState() == download::DownloadItem::INTERRUPTED ||
++      item->IsPaused();
++  facts.can_resume = item->CanResume();
++  facts.interrupt_reason =
++      download::DownloadInterruptReasonToString(item->GetLastReason());
++  facts.has_validator =
++      !item->GetETag().empty() || !item->GetLastModifiedTime().empty() ||
++      base::FeatureList::IsEnabled(
++          download::features::kAllowDownloadResumptionWithoutStrongValidators);
++  return facts;
++}
++
++// kFileBytesAbsent: the partial file does not exist. kFileBytesUnchecked: the
++// file was not examined (the synchronous export must not do blocking I/O).
++constexpr int64_t kFileBytesAbsent = -1;
++constexpr int64_t kFileBytesUnchecked = -2;
++
++// Size of the partial file, or kFileBytesAbsent. Blocking: worker thread only.
++int64_t StatPartialFile(const base::FilePath& path) {
++  base::File::Info info;
++  if (!path.empty() && base::GetFileInfo(path, &info) && !info.is_directory) {
++    return info.size;
++  }
++  return kFileBytesAbsent;
++}
++
++// The JSON both exports return. An empty reason_if_not means a true byte-range
++// continuation. With kFileBytesUnchecked the file checks are skipped and,
++// because the answer then cannot be a yes, can_resume is false with reason
++// "file_not_checked".
++std::string ResumeInfoJson(const ResumeFacts& facts, int64_t file_bytes) {
++  base::DictValue value;
++  value.Set("target_path", facts.target_path);
++  value.Set("path", facts.path.AsUTF8Unsafe());
++  value.Set("received_bytes", static_cast<double>(facts.received_bytes));
++  value.Set("total_bytes", static_cast<double>(facts.total_bytes));
++  std::string reason;
++  if (!facts.known) {
++    reason = "unknown_download";
++  } else if (!facts.interrupted_or_paused) {
++    reason = "not_interrupted";
++  } else if (!facts.can_resume) {
++    reason = "not_resumable:" + facts.interrupt_reason;
++  } else if (facts.target_path.empty()) {
++    reason = "no_target_path";
++  } else if (facts.path.empty()) {
++    reason = "no_partial_file";
++  } else if (file_bytes == kFileBytesAbsent) {
++    reason = "partial_file_missing";
++  } else if (file_bytes != kFileBytesUnchecked &&
++             file_bytes < facts.received_bytes) {
++    reason = "partial_file_too_short";
++  } else if (facts.received_bytes <= 0) {
++    reason = "nothing_received";
++  } else if (!facts.has_validator) {
++    reason = "no_validators";
++  } else if (file_bytes == kFileBytesUnchecked) {
++    reason = "file_not_checked";
++  }
++  value.Set("file_bytes", static_cast<double>(file_bytes));
++  value.Set("can_resume", reason.empty());
++  value.Set("reason_if_not", reason);
++  return base::WriteJson(value).value_or("null");
++}
++
+ }  // namespace
+ 
+ // JSON list of the Profile's downloads that are interrupted and resumable
+@@ -135,3 +234,71 @@ extern "C" CEF_EXPORT int flare_download_resume(int browser_id,
+   item->Resume(/*user_resume=*/true);
+   return 1;
+ }
++
++// Asynchronous resume check: calls `done(ctx, json)` exactly once, on the
++// browser process UI thread, after the partial file was examined on a
++// MayBlock worker thread (the UI thread must not do file I/O: a stat there
++// aborts the process in base::AssertBlockingAllowed). `json` is malloc'ed
++// (free it with flare_extension_free) and is the object
++// {"target_path","path","received_bytes","total_bytes","file_bytes",
++// "can_resume","reason_if_not"}, or the text null for an unknown browser.
++// `received_bytes` is the byte count the engine will ask the server to
++// continue from (history may lag the file), `file_bytes` the size of the
++// partial file on disk (-1 absent). `can_resume` is true only for a true
++// byte-range continuation: a resumable state, an existing partial file at least
++// `received_bytes` long, and a strong validator (ETag or Last-Modified) for
++// If-Range, which Chromium requires on desktop unless the
++// AllowDownloadResumptionWithoutStrongValidators feature is enabled. When it
++// is false `reason_if_not` says why (unknown_download, not_interrupted,
++// not_resumable:<interrupt reason>, no_target_path, no_partial_file,
++// partial_file_missing, partial_file_too_short, nothing_received,
++// no_validators); calling flare_download_resume anyway would restart from byte 0
++// (the partial file is overwritten) or do nothing, so keep Retry.
++extern "C" CEF_EXPORT void flare_download_resume_info_async(
++    int browser_id,
++    const char* guid,
++    void (*done)(void* ctx, char* json),
++    void* ctx) {
++  CEF_REQUIRE_UIT_RETURN_VOID();
++  if (!done) {
++    return;
++  }
++  content::DownloadManager* manager = ManagerForBrowser(browser_id);
++  if (!manager) {
++    done(ctx, CopyForFlare("null"));
++    return;
++  }
++  ResumeFacts facts =
++      ReadResumeFacts(guid ? manager->GetDownloadByGuid(guid) : nullptr);
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++      base::BindOnce(
++          [](ResumeFacts facts) {
++            return ResumeInfoJson(facts, facts.known
++                                             ? StatPartialFile(facts.path)
++                                             : kFileBytesAbsent);
++          },
++          std::move(facts)),
++      base::BindOnce(
++          [](void (*done)(void*, char*), void* ctx, std::string json) {
++            done(ctx, CopyForFlare(json));
++          },
++          done, ctx));
++}
++
++// Synchronous variant WITHOUT file checks, so nothing can block or abort the
++// UI thread: the same JSON, but `file_bytes` is -2 ("not checked") and
++// `can_resume` is never true (an item that would otherwise qualify gets
++// reason_if_not "file_not_checked"). Use flare_download_resume_info_async to
++// verify the partial file. Returns "null" for an unknown browser.
++extern "C" CEF_EXPORT char* flare_download_resume_info(int browser_id,
++                                                      const char* guid) {
++  CEF_REQUIRE_UIT_RETURN(nullptr);
++  content::DownloadManager* manager = ManagerForBrowser(browser_id);
++  if (!manager) {
++    return CopyForFlare("null");
++  }
++  return CopyForFlare(ResumeInfoJson(
++      ReadResumeFacts(guid ? manager->GetDownloadByGuid(guid) : nullptr),
++      kFileBytesUnchecked));
++}
+diff --git a/libcef/browser/download_manager_delegate_impl.cc b/libcef/browser/download_manager_delegate_impl.cc
+index 49dcd41..8c465e7 100644
+--- a/libcef/browser/download_manager_delegate_impl.cc
++++ b/libcef/browser/download_manager_delegate_impl.cc
+@@ -418,6 +418,31 @@ bool CefDownloadManagerDelegateImpl::DetermineDownloadTarget(
+   // from either method.
+   CefRefPtr<CefBrowserHostBase> browser = GetOrAssociateBrowser(item);
+   if (!browser) {
++    // Flare: a resumption of an interrupted download (restored from the
++    // Profile's history, or whose browser is gone). Resumption requests never
++    // use the WebContents, so there is no CefBrowser and no OnBeforeDownload.
++    // Returning false hands the item to Chrome's DownloadTargetDeterminer,
++    // which only reuses the saved target when the user was prompted
++    // (HasPromptedForPath) and otherwise rebuilds it in the default Downloads
++    // folder, moving the partial file there. Keep the path the embedder
++    // already chose and continue in the existing intermediate file.
++    if (item->GetLastReason() != download::DOWNLOAD_INTERRUPT_REASON_NONE &&
++        !item->IsTransient() && !item->GetTargetFilePath().empty() &&
++        item->GetDangerType() ==
++            download::DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS) {
++      download::DownloadTargetInfo target_info;
++      target_info.target_path = item->GetTargetFilePath();
++      const base::FilePath& current = item->GetFullPath();
++      const bool same_dir =
++          current.DirName() == target_info.target_path.DirName();
++      target_info.intermediate_path =
++          !current.empty() && same_dir ? current : target_info.target_path;
++      target_info.target_disposition = item->GetTargetDisposition();
++      target_info.danger_type = item->GetDangerType();
++      target_info.insecure_download_status = item->GetInsecureDownloadStatus();
++      std::move(*callback).Run(std::move(target_info));
++      return true;
++    }
+     return false;
+   }
+ 

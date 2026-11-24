@@ -1,0 +1,184 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index 8b7c19e..d449308 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -572,6 +572,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/flare_minimum_font.cc",
+     "libcef/browser/chrome/flare_minimum_font.h",
+     "libcef/browser/chrome/flare_frame_scripts.cc",
++    "libcef/browser/chrome/flare_downloads.cc",
+     "libcef/browser/chrome/flare_webstore_install.cc",
+     "libcef/browser/chrome/flare_split_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+diff --git a/libcef/browser/chrome/flare_downloads.cc b/libcef/browser/chrome/flare_downloads.cc
+new file mode 100644
+index 0000000..4b72e06
+--- /dev/null
++++ b/libcef/browser/chrome/flare_downloads.cc
+@@ -0,0 +1,137 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++//
++// Downloads that were interrupted by a quit or crash and are restored from the
++// Profile's download history at the next launch. CEF's download manager
++// delegate used to cancel every restored item (it has no CefBrowser), which
++// discards the partial file and the resumption data; patch 0018 keeps the
++// resumable ones, and these exports list and resume them. They are exported
++// from the framework for Flare alone (not part of CEF's API); call on the
++// browser process UI thread. Free the list with flare_extension_free().
++
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++#include "base/json/json_writer.h"
++#include "base/values.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "components/download/public/common/download_interrupt_reasons.h"
++#include "components/download/public/common/download_item.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/download_manager.h"
++#include "content/public/browser/web_contents.h"
++
++namespace {
++
++content::DownloadManager* ManagerForBrowser(int browser_id) {
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents = host ? host->GetWebContents() : nullptr;
++  return contents ? contents->GetBrowserContext()->GetDownloadManager()
++                  : nullptr;
++}
++
++const char* StateName(download::DownloadItem::DownloadState state) {
++  switch (state) {
++    case download::DownloadItem::IN_PROGRESS:
++      return "progress";
++    case download::DownloadItem::COMPLETE:
++      return "complete";
++    case download::DownloadItem::CANCELLED:
++      return "canceled";
++    case download::DownloadItem::INTERRUPTED:
++      return "interrupted";
++    default:
++      return "unknown";
++  }
++}
++
++base::DictValue Describe(download::DownloadItem* item) {
++  base::DictValue value;
++  value.Set("guid", item->GetGuid());
++  value.Set("id", static_cast<int>(item->GetId()));
++  value.Set("url", item->GetURL().spec());
++  value.Set("path", item->GetFullPath().AsUTF8Unsafe());
++  value.Set("targetPath", item->GetTargetFilePath().AsUTF8Unsafe());
++  value.Set("mime", item->GetMimeType());
++  value.Set("state", StateName(item->GetState()));
++  value.Set("paused", item->IsPaused());
++  value.Set("canResume", item->CanResume());
++  value.Set("received", static_cast<double>(item->GetReceivedBytes()));
++  value.Set("total", static_cast<double>(item->GetTotalBytes()));
++  value.Set("reason",
++            download::DownloadInterruptReasonToString(item->GetLastReason()));
++  value.Set("startTime", item->GetStartTime().InSecondsFSinceUnixEpoch());
++  return value;
++}
++
++char* CopyForFlare(const std::string& text) {
++  char* copy = static_cast<char*>(std::malloc(text.size() + 1));
++  if (copy) {
++    std::memcpy(copy, text.c_str(), text.size() + 1);
++  }
++  return copy;
++}
++
++}  // namespace
++
++// JSON list of the Profile's downloads that are interrupted and resumable
++// (`canResume`), or paused, in the download manager of `browser_id`:
++// [{"guid","id","url","path","targetPath","mime","state","paused","canResume",
++// "received","total","reason","startTime"}]. After a relaunch these are the
++// downloads that were running or paused at quit (the engine's history loads
++// them asynchronously a moment after startup, so poll until it is non-empty or
++// give up). `guid` is stable across restarts. `received` and `total` are bytes
++// (total -1 = unknown). Returns "[]" for an unknown browser.
++extern "C" CEF_EXPORT char* flare_download_resumable(int browser_id) {
++  CEF_REQUIRE_UIT_RETURN(nullptr);
++  base::ListValue list;
++  if (content::DownloadManager* manager = ManagerForBrowser(browser_id)) {
++    content::DownloadManager::DownloadVector items;
++    manager->GetAllDownloads(&items);
++    for (download::DownloadItem* item : items) {
++      if (item->GetState() == download::DownloadItem::INTERRUPTED ||
++          item->IsPaused()) {
++        if (item->CanResume()) {
++          list.Append(Describe(item));
++        }
++      }
++    }
++  }
++  return CopyForFlare(base::WriteJson(list).value_or("[]"));
++}
++
++// JSON object for the download `guid` in any state (same fields as above), or
++// "null" when the manager or the download is unknown. Poll this for progress of
++// a resumed download: items restored from history have no CefBrowser, so
++// CefDownloadHandler::OnDownloadUpdated is not called for them.
++extern "C" CEF_EXPORT char* flare_download_status(int browser_id,
++                                                const char* guid) {
++  CEF_REQUIRE_UIT_RETURN(nullptr);
++  content::DownloadManager* manager = ManagerForBrowser(browser_id);
++  download::DownloadItem* item =
++      manager && guid ? manager->GetDownloadByGuid(guid) : nullptr;
++  if (!item) {
++    return CopyForFlare("null");
++  }
++  return CopyForFlare(base::WriteJson(Describe(item)).value_or("null"));
++}
++
++// Resumes the interrupted or paused download `guid` as a click on Resume in
++// chrome://downloads would (a server that cannot honour a range request
++// restarts it from the beginning). Returns 1 when the resume was requested,
++// 0 for an unknown download or one that cannot be resumed.
++extern "C" CEF_EXPORT int flare_download_resume(int browser_id,
++                                              const char* guid) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  content::DownloadManager* manager = ManagerForBrowser(browser_id);
++  download::DownloadItem* item =
++      manager && guid ? manager->GetDownloadByGuid(guid) : nullptr;
++  if (!item || !item->CanResume()) {
++    return 0;
++  }
++  item->Resume(/*user_resume=*/true);
++  return 1;
++}
+diff --git a/libcef/browser/download_manager_delegate_impl.cc b/libcef/browser/download_manager_delegate_impl.cc
+index e5363cc..49dcd41 100644
+--- a/libcef/browser/download_manager_delegate_impl.cc
++++ b/libcef/browser/download_manager_delegate_impl.cc
+@@ -19,6 +19,7 @@
+ #include "cef/libcef/browser/thread_util.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/common/pref_names.h"
++#include "components/download/public/common/download_interrupt_reasons.h"
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/download_item_utils.h"
+@@ -379,6 +380,16 @@ void CefDownloadManagerDelegateImpl::OnDownloadCreated(DownloadManager* manager,
+   // This callback may arrive after DetermineDownloadTarget, so we allow
+   // association from either method.
+   CefRefPtr<CefBrowserHostBase> browser = GetOrAssociateBrowser(item);
++  if (!browser && item->GetState() == DownloadItem::INTERRUPTED &&
++      !item->GetFullPath().empty() &&
++      item->GetLastReason() !=
++          download::DOWNLOAD_INTERRUPT_REASON_USER_CANCELED &&
++      item->CanResume()) {
++    // Flare: a download restored from the Profile's history after a quit or
++    // crash. Cancelling it would discard the partial file and its resumption
++    // data; leave it for flare_download_resume (flare_downloads.cc).
++    return;
++  }
+   if (!browser) {
+     // If the download is rejected (e.g. ALT+click on an invalid protocol link)
+     // then an "interrupted" download will be started via DownloadManagerImpl::

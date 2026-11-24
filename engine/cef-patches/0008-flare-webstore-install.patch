@@ -1,0 +1,113 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index febb1c9..809eee6 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -566,6 +566,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/chrome_browser_delegate.h",
+     "libcef/browser/chrome/flare_tabbed_views.h",
+     "libcef/browser/chrome/flare_extension_actions.cc",
++    "libcef/browser/chrome/flare_webstore_install.cc",
+     "libcef/browser/chrome/flare_split_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.h",
+diff --git a/libcef/browser/chrome/flare_webstore_install.cc b/libcef/browser/chrome/flare_webstore_install.cc
+new file mode 100644
+index 0000000..e8287dd
+--- /dev/null
++++ b/libcef/browser/chrome/flare_webstore_install.cc
+@@ -0,0 +1,95 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++// Called only by a native user action, on the browser process UI thread.
++
++#include <cstdint>
++#include <string>
++#include <string_view>
++#include <vector>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/strings/string_split.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/extensions/browser_window_util.h"
++#include "chrome/browser/extensions/webstore_install_with_prompt.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "components/crx_file/id_util.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/base_window.h"
++#include "url/gurl.h"
++
++// CEF cancels downloads without an associated CefBrowser. Use the real
++// requestor instead of WebstoreInstallWithPrompt's dummy WebContents.
++class FlareWebstoreInstaller final : public extensions::WebstoreInstallWithPrompt {
++ public:
++  FlareWebstoreInstaller(const std::string& id, Profile* profile,
++                       gfx::NativeWindow parent, content::WebContents* requestor,
++                       Callback callback)
++      : WebstoreInstallWithPrompt(id, profile, parent, std::move(callback)),
++        requestor_(requestor->GetWeakPtr()),
++        request_url_(requestor->GetLastCommittedURL()) {}
++ protected:
++  bool CheckRequestorAlive() const override {
++    return requestor_ && requestor_->GetLastCommittedURL() == request_url_ &&
++           WebstoreInstallWithPrompt::CheckRequestorAlive();
++  }
++  content::WebContents* GetWebContents() const override { return requestor_.get(); }
++ private:
++  base::WeakPtr<content::WebContents> requestor_;
++  const GURL request_url_;
++};
++
++// Installs only the item in the current committed Store detail URL. The native
++// caller must invoke this in response to a user action. Chromium fetches Store
++// metadata and presents its normal permission dialog before downloading the
++// signed package. Completion runs on the UI thread; error is borrowed for the
++// duration of the call. Returns zero without calling completion if unavailable.
++extern "C" CEF_EXPORT int flare_webstore_install(
++    int browser_id, uint64_t request,
++    void (*completion)(uint64_t request, int success, const char* error)) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  if (!cef::FlareTabbedViews() || !request || !completion) {
++    return 0;
++  }
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents = host ? host->GetWebContents() : nullptr;
++  if (!contents) {
++    return 0;
++  }
++  const GURL& url = contents->GetLastCommittedURL();
++  if (!url.SchemeIs("https") || url.host() != "chromewebstore.google.com" ||
++      url.EffectiveIntPort() != 443) {
++    return 0;
++  }
++  const std::vector<std::string_view> parts = base::SplitStringPiece(
++      url.path(), "/", base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
++  if ((parts.size() != 2 && parts.size() != 3) || parts[0] != "detail") {
++    return 0;
++  }
++  const std::string id(parts.back());
++  if (!crx_file::id_util::IdIsValid(id)) {
++    return 0;
++  }
++  BrowserWindowInterface* browser =
++      extensions::browser_window_util::GetBrowserForTabContents(*contents);
++  if (!browser || !browser->GetWindow()) {
++    return 0;
++  }
++  auto* installer = new FlareWebstoreInstaller(
++      id, Profile::FromBrowserContext(contents->GetBrowserContext()),
++      browser->GetWindow()->GetNativeWindow(), contents,
++      base::BindOnce(
++          [](void (*callback)(uint64_t, int, const char*), uint64_t request,
++             bool success,
++             const std::string& error, extensions::webstore_install::Result) {
++            callback(request, success ? 1 : 0, error.c_str());
++          },
++          completion, request));
++  installer->BeginInstall();
++  return 1;
++}

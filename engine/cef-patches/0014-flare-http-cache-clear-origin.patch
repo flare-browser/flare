@@ -1,0 +1,96 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index 8e51c47..2a35769 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -567,6 +567,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/flare_tabbed_views.h",
+     "libcef/browser/chrome/flare_extension_actions.cc",
+     "libcef/browser/chrome/flare_extension_commands.cc",
++    "libcef/browser/chrome/flare_http_cache.cc",
+     "libcef/browser/chrome/flare_webstore_install.cc",
+     "libcef/browser/chrome/flare_split_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+diff --git a/libcef/browser/chrome/flare_http_cache.cc b/libcef/browser/chrome/flare_http_cache.cc
+new file mode 100644
+index 0000000..440ac7b
+--- /dev/null
++++ b/libcef/browser/chrome/flare_http_cache.cc
+@@ -0,0 +1,78 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++//
++// Clears the HTTP cache entries of one origin or one site, for the Profile of
++// a browser. Exported from the framework for Flare alone (not part of CEF's
++// API); call on the browser process UI thread.
++
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/time/time.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/storage_partition.h"
++#include "content/public/browser/web_contents.h"
++#include "mojo/public/cpp/bindings/callback_helpers.h"
++#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
++#include "services/network/public/mojom/clear_data_filter.mojom.h"
++#include "services/network/public/mojom/network_context.mojom.h"
++#include "url/gurl.h"
++#include "url/origin.h"
++
++namespace {
++
++using FlareCacheDone = void (*)(void* context, int success);
++
++void Finish(FlareCacheDone done, void* context, int success) {
++  if (done) {
++    done(context, success);
++  }
++}
++
++}  // namespace
++
++// Removes the HTTP cache entries whose resource URL belongs to `url`'s origin
++// (`whole_site` == 0) or to its site, i.e. registrable domain with every
++// subdomain (`whole_site` != 0), in every top-frame partition of the Profile of
++// `browser_id`. Entries stay in the cache for other origins and sites. Returns
++// 1 when the request was sent (then `done(context, success)` runs once on the
++// UI thread; `success` is 0 when the network service went away before
++// answering), and 0, without calling `done`, for an unknown browser, an
++// invalid or opaque URL, or a non-http(s) URL. `done` may be null.
++extern "C" CEF_EXPORT int flare_http_cache_clear_origin(int browser_id,
++                                                      const char* url,
++                                                      int whole_site,
++                                                      FlareCacheDone done,
++                                                      void* context) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents = host ? host->GetWebContents() : nullptr;
++  GURL gurl(url ? url : "");
++  if (!contents || !gurl.is_valid() || !gurl.SchemeIsHTTPOrHTTPS()) {
++    return 0;
++  }
++  auto filter = network::mojom::ClearDataFilter::New();
++  filter->type = network::mojom::ClearDataFilter::Type::DELETE_MATCHES;
++  if (whole_site) {
++    std::string domain = net::registry_controlled_domains::GetDomainAndRegistry(
++        gurl, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
++    // Internal hostnames and IP addresses have no registrable domain; the
++    // filter accepts them as they are.
++    filter->domains.push_back(domain.empty() ? std::string(gurl.host()) : domain);
++  } else {
++    filter->origins.push_back(url::Origin::Create(gurl));
++  }
++  contents->GetBrowserContext()
++      ->GetDefaultStoragePartition()
++      ->GetNetworkContext()
++      ->ClearHttpCache(
++          base::Time(), base::Time(), std::move(filter),
++          mojo::WrapCallbackWithDropHandler(
++              base::BindOnce(&Finish, done, context, 1),
++              base::BindOnce(&Finish, done, context, 0)));
++  return 1;
++}

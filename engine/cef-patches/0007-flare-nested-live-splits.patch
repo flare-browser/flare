@@ -1,0 +1,2178 @@
+diff --git a/BUILD.gn b/BUILD.gn
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -570,6 +570,9 @@
+     "libcef/browser/chrome/flare_split_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.h",
++    "libcef/browser/chrome/flare_nested_split_actions.cc",
++    "libcef/browser/chrome/flare_nested_split_api.h",
++    "libcef/browser/chrome/flare_nested_split_wire.h",
+     "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc",
+     "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.h",
+     "libcef/browser/chrome/chrome_browser_web_contents_delegate.cc",
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -933,4 +933,8 @@
+     # Flare: dormant validated nested layout and MultiContentsView renderer seam.
+     'name': 'flare_nested_layout',
+   },
++  {
++    # Flare: native nested membership, BrowserView lifecycle and session ownership.
++    'name': 'flare_nested_live',
++  },
+ ]
+diff --git a/patch/patches/flare_nested_live.patch b/patch/patches/flare_nested_live.patch
+new file mode 100644
+--- /dev/null
++++ b/patch/patches/flare_nested_live.patch
+@@ -0,0 +1,1742 @@
++diff --git chrome/browser/ui/browser_commands.cc chrome/browser/ui/browser_commands.cc
++--- chrome/browser/ui/browser_commands.cc
+++++ chrome/browser/ui/browser_commands.cc
++@@ -1747,6 +1747,8 @@
++
++   TabStripModel* model = browser->GetTabStripModel();
++   split_tabs::SplitTabData* split_data = model->GetSplitData(split);
+++  // Flare owns cloning saved tree identities; Chrome's binary clone cannot.
+++  if (split_data->visual_data()->flare_layout()) return;
++   gfx::Range split_indices_range = split_data->GetIndexRange();
++
++   std::vector<int> duplicated_tab_indices;
++@@ -1781,7 +1783,10 @@
++       browser->GetType() == BrowserWindowInterface::TYPE_DEVTOOLS) {
++     return false;
++   }
++-  WebContents* contents = browser->GetTabStripModel()->GetWebContentsAt(index);
+++  auto* model = browser->GetTabStripModel();
+++  auto split = model->GetSplitForTab(index);
+++  if (split && model->GetSplitData(*split)->visual_data()->flare_layout()) return false;
+++  WebContents* contents = model->GetWebContentsAt(index);
++   return contents;
++ }
++
++diff --git chrome/browser/ui/browser_live_tab_context.cc chrome/browser/ui/browser_live_tab_context.cc
++--- chrome/browser/ui/browser_live_tab_context.cc
+++++ chrome/browser/ui/browser_live_tab_context.cc
++@@ -235,7 +235,11 @@
++
++ std::optional<split_tabs::SplitTabId> BrowserLiveTabContext::GetSplitForTab(
++     int index) const {
++-  return tab_strip_model_->GetSplitForTab(index);
+++  auto split = tab_strip_model_->GetSplitForTab(index);
+++  // Flare persists saved UUIDs. Chrome restore records must not retain ephemeral
+++  // native handles or reconstruct an n-ary layout with only two new tabs.
+++  if (split && tab_strip_model_->GetSplitData(*split)->visual_data()->flare_layout()) return std::nullopt;
+++  return split;
++ }
++
++ const tab_groups::TabGroupVisualData*
++@@ -255,7 +259,7 @@
++     return nullptr;
++   }
++   auto* split_data = tab_strip_model_->GetSplitData(split_id);
++-  return split_data ? split_data->visual_data() : nullptr;
+++  return split_data && !split_data->visual_data()->flare_layout() ? split_data->visual_data() : nullptr;
++ }
++
++ const std::optional<base::Uuid>
++@@ -476,6 +480,7 @@
++     sessions::LiveTab* trailing_tab,
++     split_tabs::SplitTabId split_id,
++     const split_tabs::SplitTabVisualData& visual_data) {
+++  if (visual_data.flare_layout()) return;
++   auto* leading_content_tab =
++       static_cast<sessions::ContentLiveTab*>(leading_tab);
++   auto* trailing_content_tab =
++diff --git chrome/browser/ui/sessions/session_service_browser_helper.cc chrome/browser/ui/sessions/session_service_browser_helper.cc
++--- chrome/browser/ui/sessions/session_service_browser_helper.cc
+++++ chrome/browser/ui/sessions/session_service_browser_helper.cc
++@@ -341,6 +341,10 @@
++     return;
++   }
++
+++  if (split_id && tab_strip_model_->GetSplitData(*split_id)
+++                      ->visual_data()->flare_layout()) {
+++    split_id.reset();
+++  }
++   session_service->SetSplitTab(
++       session_id_, sessions::SessionTabHelper::IdForTab(tab->GetContents()),
++       std::move(split_id));
++@@ -356,6 +360,14 @@
++
++   const split_tabs::SplitTabVisualData* visual_data =
++       tab_strip_model_->GetSplitData(split_id)->visual_data();
+++  if (visual_data->flare_layout()) {
+++    // Also clear membership recorded before a stock pair became a Flare tree.
+++    // The ordinary tab/session records are retained for normal recovery.
+++    for (auto* tab : tab_strip_model_->GetSplitData(split_id)->ListTabs()) {
+++      UpdateSplitTabSessionData(tab, std::nullopt);
+++    }
+++    return;
+++  }
++   session_service->SetSplitTabData(session_id_, split_id, visual_data);
++ }
++
++diff --git chrome/browser/ui/tabs/split_tab_menu_model.cc chrome/browser/ui/tabs/split_tab_menu_model.cc
++--- chrome/browser/ui/tabs/split_tab_menu_model.cc
+++++ chrome/browser/ui/tabs/split_tab_menu_model.cc
++@@ -125,6 +125,15 @@
++           features::IsRoundedIconsEnabled() ? kOpenInFullIcon
++                                             : kOpenInFullOldIcon,
++           ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
+++  // Binary reverse/side-close/orientation commands do not describe a tree.
+++  // Flare exposes pane actions through its native sidebar. Separate remains valid.
+++  const auto* menu_tab = split_tab_index_.has_value()
+++      ? tab_strip_model_->GetTabAtIndex(*split_tab_index_)
+++      : tab_strip_model_->GetActiveTab();
+++  if (menu_tab && menu_tab->GetSplit() &&
+++      tab_strip_model_->GetSplitData(*menu_tab->GetSplit())->visual_data()->flare_layout()) {
+++    return;
+++  }
++   AddSeparator(ui::MenuSeparatorType::NORMAL_SEPARATOR);
++
++   if (menu_source == MenuSource::kMiniToolbar) {
++@@ -258,8 +267,12 @@
++   split_tabs::SplitTabData* const split_tab_data =
++       tab_strip_model_->GetSplitData(split_id);
++   std::vector<tabs::TabInterface*> tabs_in_split = split_tab_data->ListTabs();
+++  CommandId split_command_id = GetCommandIdEnum(command_id);
+++  if (split_tab_data->visual_data()->flare_layout()) {
+++    if (split_command_id == CommandId::kExitSplit) tab_strip_model_->RemoveSplit(split_id);
+++    return;
+++  }
++   CHECK_EQ(tabs_in_split.size(), 2U);
++-  CommandId split_command_id = GetCommandIdEnum(command_id);
++   switch (split_command_id) {
++     case CommandId::kReversePosition:
++       tab_strip_model_->ReverseTabsInSplit(split_id);
++@@ -329,6 +342,8 @@
++ const gfx::VectorIcon& SplitTabMenuModel::GetReversePositionIcon(
++     split_tabs::SplitTabActiveLocation active_split_tab_location) const {
++   switch (active_split_tab_location) {
+++    case split_tabs::SplitTabActiveLocation::kNested:
+++      return features::IsRoundedIconsEnabled() ? kSplitSceneIcon : kSplitSceneOldIcon;
++     case split_tabs::SplitTabActiveLocation::kStart:
++       return features::IsRoundedIconsEnabled() ? kSplitSceneRightIcon
++                                                : kSplitSceneRightOldIcon;
++diff --git chrome/browser/ui/tabs/split_tab_metrics.cc chrome/browser/ui/tabs/split_tab_metrics.cc
++--- chrome/browser/ui/tabs/split_tab_metrics.cc
+++++ chrome/browser/ui/tabs/split_tab_metrics.cc
++@@ -94,6 +94,9 @@
++                             const SplitTabId split_id) {
++   SplitTabData* split_data = tab_strip_model->GetSplitData(split_id);
++   std::vector<tabs::TabInterface*> split_tabs = split_data->ListTabs();
+++  if (split_data->visual_data()->flare_layout()) {
+++    return;  // Stock metrics describe a two-pane orientation only.
+++  }
++   CHECK(split_tabs.size() == 2);
++
++   int64_t split_event_id = base::RandUint64();
++@@ -112,6 +115,9 @@
++                             const SplitTabId split_id) {
++   SplitTabData* split_data = tab_strip_model->GetSplitData(split_id);
++   std::vector<tabs::TabInterface*> split_tabs = split_data->ListTabs();
+++  if (split_data->visual_data()->flare_layout()) {
+++    return;  // Stock metrics describe a two-pane orientation only.
+++  }
++   CHECK(split_tabs.size() == 2);
++
++   int64_t split_event_id = base::RandUint64();
++diff --git chrome/browser/ui/tabs/split_tab_swap_menu_model.cc chrome/browser/ui/tabs/split_tab_swap_menu_model.cc
++--- chrome/browser/ui/tabs/split_tab_swap_menu_model.cc
+++++ chrome/browser/ui/tabs/split_tab_swap_menu_model.cc
++@@ -101,6 +101,7 @@
++   }
++   split_tabs::SplitTabData* const split_tab_data =
++       tab_strip_model_->GetSplitData(*split_id);
+++  if (split_tab_data->visual_data()->flare_layout()) return;
++   std::vector<tabs::TabInterface*> tabs_in_split = split_tab_data->ListTabs();
++   CHECK_EQ(tabs_in_split.size(), 2U);
++
++diff --git chrome/browser/ui/tabs/split_tab_util.cc chrome/browser/ui/tabs/split_tab_util.cc
++--- chrome/browser/ui/tabs/split_tab_util.cc
+++++ chrome/browser/ui/tabs/split_tab_util.cc
++@@ -50,6 +50,9 @@
++     split_tabs::SplitTabId split_id) {
++   split_tabs::SplitTabData* const split_tab_data =
++       tab_strip_model->GetSplitData(split_id);
+++  if (split_tab_data->visual_data()->flare_layout()) {
+++    return SplitTabActiveLocation::kNested;
+++  }
++   std::vector<tabs::TabInterface*> tabs_in_split = split_tab_data->ListTabs();
++   CHECK_EQ(tabs_in_split.size(), 2U);
++
++diff --git chrome/browser/ui/tabs/split_tab_util.h chrome/browser/ui/tabs/split_tab_util.h
++--- chrome/browser/ui/tabs/split_tab_util.h
+++++ chrome/browser/ui/tabs/split_tab_util.h
++@@ -20,6 +20,8 @@
++   kEnd,
++   kTop,
++   kBottom,
+++  // Flare nested panes have no single binary side.
+++  kNested,
++ };
++
++ // Returns the index of the last active tab in a split.
++diff --git chrome/browser/ui/tabs/tab_strip_model.cc chrome/browser/ui/tabs/tab_strip_model.cc
++--- chrome/browser/ui/tabs/tab_strip_model.cc
+++++ chrome/browser/ui/tabs/tab_strip_model.cc
++@@ -696,6 +696,7 @@
++
++ void TabStripModel::OnChange(const TabStripModelChange& change,
++                              const TabStripSelectionChange& selection) {
+++  ++flare_split_generation_;
++   CompleteModelUpdateTransaction();
++   OnActiveTabChanged(selection);
++
++@@ -1886,7 +1887,8 @@
++
++   split_tabs::SplitTabData* split_data = GetSplitData(split_id);
++
++-  if (split_data->visual_data()->split_layout() == tab_layout) {
+++  if (split_data->visual_data()->flare_layout() ||
+++      split_data->visual_data()->split_layout() == tab_layout) {
++     return;
++   }
++
++@@ -1918,7 +1920,8 @@
++                                      bool is_intermediate) {
++   ReentrancyCheck reentrancy_check(&reentrancy_guard_);
++   split_tabs::SplitTabData* split_data = GetSplitData(split_id);
++-  if (split_data->visual_data()->split_ratio() == split_ratio) {
+++  if (split_data->visual_data()->flare_layout() ||
+++      split_data->visual_data()->split_ratio() == split_ratio) {
++     return;
++   }
++
++@@ -1935,6 +1938,9 @@
++                                      SplitUpdateType update_type) {
++   ReentrancyCheck reentrancy_check(&reentrancy_guard_);
++
+++  if (GetSplitData(split_tab->GetSplit().value())->visual_data()->flare_layout()) {
+++    return;
+++  }
++   tabs::TabInterface* update_tab = GetTabAtIndex(update_index);
++
++   // Show the deletion dialog if the group is being deleted. In `kSwap` case the
++@@ -1962,11 +1968,161 @@
++ void TabStripModel::ReverseTabsInSplit(split_tabs::SplitTabId split_id) {
++   ReentrancyCheck reentrancy_check(&reentrancy_guard_);
++
+++  if (GetSplitData(split_id)->visual_data()->flare_layout()) {
+++    return;
+++  }
++   tabs::TabInterface* first_tab = GetSplitData(split_id)->ListTabs()[0];
++   const int index_of_first_tab_in_split = GetIndexOfTab(first_tab);
++   MoveTabToIndexImpl(index_of_first_tab_in_split,
++                      index_of_first_tab_in_split + 1, first_tab->GetGroup(),
++                      first_tab->IsPinned(), false);
+++}
+++
+++std::optional<split_tabs::SplitTabId> TabStripModel::AddToFlareNestedSplit(
+++    std::vector<int> indices, split_tabs::SplitTabVisualData visual_data) {
+++  if (!flare_split_can_mutate() || !visual_data.flare_layout() ||
+++      indices.size() != visual_data.flare_leaf_handles().size()) {
+++    return std::nullopt;
+++  }
+++  const int pivot = indices.front();
+++  if (!ContainsIndex(pivot)) {
+++    return std::nullopt;
+++  }
+++  std::ranges::sort(indices);
+++  if (std::ranges::adjacent_find(indices) != indices.end()) {
+++    return std::nullopt;
+++  }
+++  for (int index : indices) {
+++    if (!ContainsIndex(index) || GetTabAtIndex(index)->IsSplit()) {
+++      return std::nullopt;
+++    }
+++    auto* tab = GetTabAtIndex(index);
+++    if (tab->IsPinned() != IsTabPinned(pivot) ||
+++        tab->GetGroup() != GetTabGroupForTab(pivot)) {
+++      return std::nullopt;
+++    }
+++    if (std::ranges::find(visual_data.flare_leaf_handles(),
+++                          tab->GetHandle().raw_value()) ==
+++        visual_data.flare_leaf_handles().end()) {
+++      return std::nullopt;
+++    }
+++  }
+++  ReentrancyCheck reentrancy_check(&reentrancy_guard_);
+++  const auto id = split_tabs::SplitTabId::GenerateNew();
+++  AddToSplitImpl(id, indices, pivot, visual_data,
+++                SplitTabChange::SplitTabAddReason::kNewSplitTabAdded);
+++  return id;
+++}
+++
+++bool TabStripModel::UpdateFlareNestedSplit(
+++    split_tabs::SplitTabId id, split_tabs::SplitTabVisualData visual_data) {
+++  if (!flare_split_can_mutate() || !ContainsSplit(id) ||
+++      !visual_data.flare_layout()) {
+++    return false;
+++  }
+++  auto* data = GetSplitData(id);
+++  const auto members = data->ListTabs();
+++  if (members.size() != visual_data.flare_leaf_handles().size()) {
+++    return false;
+++  }
+++  for (auto* tab : members) {
+++    if (std::ranges::find(visual_data.flare_leaf_handles(),
+++                          tab->GetHandle().raw_value()) ==
+++        visual_data.flare_leaf_handles().end()) {
+++      return false;
+++    }
+++  }
+++  ReentrancyCheck reentrancy_check(&reentrancy_guard_);
+++  const auto old = *data->visual_data();
+++  *data->visual_data() = visual_data;
+++  NotifySplitTabVisualsChanged(id, old, visual_data,
+++                              SplitTabChange::SplitVisualChangeReason::kLayoutUpdated);
+++  return true;
+++}
+++
+++bool TabStripModel::RelocateIntoFlareNestedSplit(
+++    split_tabs::SplitTabId target, split_tabs::SplitTabVisualData candidate,
+++    int32_t active_handle, uint64_t expected_generation) {
+++  if (!flare_split_can_mutate() || expected_generation != flare_split_generation_ ||
+++      !ContainsSplit(target) || !candidate.flare_layout()) return false;
+++  auto* target_data = GetSplitData(target);
+++  const auto old_target = *target_data->visual_data();
+++  const auto target_tabs = target_data->ListTabs();
+++  if (!old_target.flare_layout() || target_tabs.size() + 1 !=
+++      candidate.flare_leaf_handles().size()) return false;
+++  tabs::TabInterface* incoming = nullptr;
+++  tabs::TabInterface* requested_active = nullptr;
+++  for (int32_t handle : candidate.flare_leaf_handles()) {
+++    tabs::TabInterface* found = nullptr;
+++    for (int index = 0; index < count(); ++index) {
+++      auto* tab = GetTabAtIndex(index);
+++      if (tab->GetHandle().raw_value() == handle) { found = tab; break; }
+++    }
+++    if (!found) return false;
+++    if (handle == active_handle) requested_active = found;
+++    if (found->GetSplit() != target) {
+++      if (incoming) return false;
+++      incoming = found;
+++    }
+++  }
+++  if (!incoming || !requested_active || !incoming->GetSplit() ||
+++      incoming->IsPinned() != target_tabs[0]->IsPinned() ||
+++      incoming->GetGroup() != target_tabs[0]->GetGroup()) return false;
+++  for (auto* tab : target_tabs)
+++    if (std::ranges::find(candidate.flare_leaf_handles(), tab->GetHandle().raw_value()) ==
+++        candidate.flare_leaf_handles().end()) return false;
+++  const auto source = *incoming->GetSplit();
+++  auto* source_data = GetSplitData(source);
+++  const auto old_source = *source_data->visual_data();
+++  const auto source_tabs = source_data->ListTabs();
+++  if (!old_source.flare_layout() || source_tabs.size() < 2) return false;
+++  auto source_visuals = old_source;
+++  const auto source_handles = old_source.flare_leaf_handles();
+++  const auto found = std::ranges::find(source_handles, incoming->GetHandle().raw_value());
+++  if (found == source_handles.end()) return false;
+++  const size_t leaf = found - source_handles.begin();
+++  const bool dissolve_source = source_tabs.size() == 2;
+++  if (!dissolve_source) {
+++    const auto pruned = old_source.flare_layout()->Removing(old_source.flare_layout()->leaves()[leaf]);
+++    std::vector<int32_t> kept(source_handles.begin(), source_handles.end());
+++    kept.erase(kept.begin() + leaf);
+++    if (!pruned || !source_visuals.SetFlareLayout(*pruned, kept)) return false;
+++  }
+++  // No recoverable failure or public mutation call is permitted after here.
+++  ReentrancyCheck reentrancy_check(&reentrancy_guard_);
+++  const auto previous_source = GetTabsAndIndicesInSplit(source);
+++  const auto previous_target = GetTabsAndIndicesInSplit(target);
+++  const int previous_index = GetIndexOfTab(incoming);
+++  FixOpeners(previous_index);
+++  TabStripSelectionChange selection(GetActiveTab(), selection_model().GetListSelectionModel());
+++  std::unique_ptr<tabs::TabCollection> removed_source;
+++  {
+++    tabs::TabCollection::ScopedNotificationBatch notifications({
+++        contents_data_->GetSplitTabCollection(source),
+++        contents_data_->GetSplitTabCollection(target)});
+++    removed_source = contents_data_->TransferFlareSplitTab(
+++        base::PassKey<TabStripModel>(), incoming, target, dissolve_source);
+++    *GetSplitData(target)->visual_data() = candidate;
+++    if (!dissolve_source) *GetSplitData(source)->visual_data() = source_visuals;
+++    SetSelectedTab(selection_model_, requested_active);
+++    selection_model_.InvalidateListSelectionModel(base::PassKey<TabStripModel>());
+++    ++flare_split_generation_;
+++  }
+++  CompleteModelUpdateTransaction();
+++  selection.new_model = selection_model().GetListSelectionModel();
+++  selection.new_tab = GetActiveTab();
+++  selection.new_contents = GetActiveWebContents();
+++  if (previous_index != GetIndexOfTab(incoming))
+++    SendMoveNotificationForTab(previous_index, GetIndexOfTab(incoming), incoming, selection);
+++  else
+++    OnChange(TabStripModelChange(), selection);
+++  if (dissolve_source)
+++    NotifySplitTabRemoved(source, previous_source,
+++        SplitTabChange::SplitTabRemoveReason::kSplitTabRemoved);
+++  else
+++    NotifySplitTabContentsUpdated(source, previous_source, GetTabsAndIndicesInSplit(source));
+++  NotifySplitTabContentsUpdated(target, previous_target, GetTabsAndIndicesInSplit(target));
+++  return true;
++ }
++
++ split_tabs::SplitTabId TabStripModel::AddToNewSplit(
++@@ -2526,6 +2682,7 @@
++     const std::vector<std::pair<tabs::TabInterface*, int>>& tabs_with_indices,
++     SplitTabChange::SplitTabAddReason reason,
++     const split_tabs::SplitTabVisualData& visual_data) {
+++  ++flare_split_generation_;
++   SplitTabChange change(
++       this, split_id,
++       SplitTabChange::AddedChange(tabs_with_indices, reason, visual_data));
++@@ -2541,6 +2698,7 @@
++     const split_tabs::SplitTabVisualData& new_visual_data,
++     const SplitTabChange::SplitVisualChangeReason reason,
++     bool is_intermediate) {
+++  ++flare_split_generation_;
++   SplitTabChange change(
++       this, split_id,
++       SplitTabChange::VisualsChange(old_visual_data, new_visual_data, reason,
++@@ -2555,6 +2713,7 @@
++     split_tabs::SplitTabId split_id,
++     const std::vector<std::pair<tabs::TabInterface*, int>>& prev_tabs,
++     const std::vector<std::pair<tabs::TabInterface*, int>>& new_tabs) {
+++  ++flare_split_generation_;
++   SplitTabChange change(this, split_id,
++                         SplitTabChange::ContentsChange(prev_tabs, new_tabs));
++
++@@ -2567,6 +2726,7 @@
++     split_tabs::SplitTabId split_id,
++     const std::vector<std::pair<tabs::TabInterface*, int>>& tabs_with_indices,
++     SplitTabChange::SplitTabRemoveReason reason) {
+++  ++flare_split_generation_;
++   SplitTabChange change(
++       this, split_id, SplitTabChange::RemovedChange(tabs_with_indices, reason));
++
++@@ -4963,11 +5123,40 @@
++   std::optional<int> next_selected_index =
++       DetermineNewSelectedIndex(tab_to_remove);
++   const bool removed_tab_is_split = tab_to_remove->IsSplit();
+++  std::optional<split_tabs::SplitTabId> retained_flare_split;
+++  std::optional<split_tabs::SplitTabVisualData> pruned_flare_visuals;
+++  std::vector<std::pair<tabs::TabInterface*, int>> previous_flare_tabs;
+++  tabs::TabInterface* next_flare_active = nullptr;
++   if (removed_tab_is_split) {
++-    next_selected_index = GetIndexOfTab(
++-        GetSplitData(tab_to_remove->GetSplit().value())->ListTabs()[0]);
++-    RemoveSplitImpl(tab_to_remove->GetSplit().value(),
++-                    SplitTabChange::SplitTabRemoveReason::kSplitTabRemoved);
+++    const auto split_id = tab_to_remove->GetSplit().value();
+++    auto* data = GetSplitData(split_id);
+++    const auto members = data->ListTabs();
+++    const auto& old_visuals = *data->visual_data();
+++    if (old_visuals.flare_layout() && members.size() > 2) {
+++      const auto handles = old_visuals.flare_leaf_handles();
+++      const auto found = std::ranges::find(handles, tab_to_remove->GetHandle().raw_value());
+++      CHECK(found != handles.end());
+++      const size_t leaf_index = found - handles.begin();
+++      const auto pruned = old_visuals.flare_layout()->Removing(
+++          old_visuals.flare_layout()->leaves()[leaf_index]);
+++      CHECK(pruned);
+++      std::vector<int32_t> kept_handles(handles.begin(), handles.end());
+++      kept_handles.erase(kept_handles.begin() + leaf_index);
+++      pruned_flare_visuals = old_visuals;
+++      CHECK(pruned_flare_visuals->SetFlareLayout(*pruned, kept_handles));
+++      retained_flare_split = split_id;
+++      previous_flare_tabs = GetTabsAndIndicesInSplit(split_id);
+++      for (auto* member : members) {
+++        if (member != tab_to_remove) {
+++          next_flare_active = member;
+++          break;
+++        }
+++      }
+++    } else {
+++      next_selected_index = GetIndexOfTab(members[0]);
+++      RemoveSplitImpl(split_id,
+++                     SplitTabChange::SplitTabRemoveReason::kSplitTabRemoved);
+++    }
++   }
++
++   if (tab_detach_reason == tabs::TabInterface::DetachReason::kDelete) {
++@@ -4979,6 +5168,10 @@
++   std::unique_ptr<tabs::TabModel> old_data =
++       base::WrapUnique(static_cast<tabs::TabModel*>(
++           contents_data_->RemoveTabAtIndexRecursive(index).release()));
+++  if (retained_flare_split) {
+++    *GetSplitData(*retained_flare_split)->visual_data() = *pruned_flare_visuals;
+++    next_selected_index = GetIndexOfTab(next_flare_active);
+++  }
++   selection_model_.RemoveTabFromSelection(tab_to_remove);
++   selection_model_.InvalidateListSelectionModel(base::PassKey<TabStripModel>());
++
++@@ -5018,6 +5211,12 @@
++                          std::nullopt);
++   }
++
+++  if (retained_flare_split) {
+++    CompleteModelUpdateTransaction();
+++    NotifySplitTabContentsUpdated(*retained_flare_split, previous_flare_tabs,
+++                                 GetTabsAndIndicesInSplit(*retained_flare_split));
+++  }
+++
++   return old_data;
++ }
++
++@@ -5043,6 +5242,11 @@
++     return;
++   }
++
+++  if (tab->IsSplit() &&
+++      GetSplitData(tab->GetSplit().value())->visual_data()->flare_layout()) {
+++    RemoveSplitImpl(tab->GetSplit().value(),
+++                    SplitTabChange::SplitTabRemoveReason::kSplitTabRemoved);
+++  }
++   MaybeRemoveSplitsForMove(initial_index, final_index, group, pin);
++
++   // If the tab still has a split id after MaybeRemoveSplitsForMove, then it
++diff --git chrome/browser/ui/tabs/tab_strip_model.h chrome/browser/ui/tabs/tab_strip_model.h
++--- chrome/browser/ui/tabs/tab_strip_model.h
+++++ chrome/browser/ui/tabs/tab_strip_model.h
++@@ -664,6 +664,20 @@
++   // tab if there is only one element in `indices`) as the pivot index and add
++   // the rest of the tabs pointed to by `indices` to it. Reorders the tabs so
++   // they are contiguous.
+++  // Separate validated entry point: stock split APIs retain their two-tab
+++  // contract. Membership must equal the tree's complete live-handle set.
+++  std::optional<split_tabs::SplitTabId> AddToFlareNestedSplit(
+++      std::vector<int> indices, split_tabs::SplitTabVisualData visual_data);
+++  bool UpdateFlareNestedSplit(split_tabs::SplitTabId id,
+++                            split_tabs::SplitTabVisualData visual_data);
+++  // Adds exactly one member from a foreign Flare split to an existing Flare
+++  // split, pruning only that source. All rejection occurs before mutation.
+++  bool RelocateIntoFlareNestedSplit(split_tabs::SplitTabId target,
+++      split_tabs::SplitTabVisualData candidate, int32_t active_handle,
+++      uint64_t expected_generation);
+++  uint64_t flare_split_generation() const { return flare_split_generation_; }
+++  bool flare_split_can_mutate() const { return !reentrancy_guard_ && !closing_all_; }
+++
++   split_tabs::SplitTabId AddToNewSplit(
++       std::vector<int> indices,
++       split_tabs::SplitTabVisualData visual_data,
++@@ -1505,6 +1519,7 @@
++
++   // TabStripModel is not re-entrancy safe. This member is used to guard public
++   // methods that mutate state of `selection_model_` or `contents_data_`.
+++  uint64_t flare_split_generation_ = 1;
++   bool reentrancy_guard_ = false;
++
++   TabStripScrubbingMetrics scrubbing_metrics_;
++diff --git chrome/browser/ui/views/frame/browser_view.cc chrome/browser/ui/views/frame/browser_view.cc
++--- chrome/browser/ui/views/frame/browser_view.cc
+++++ chrome/browser/ui/views/frame/browser_view.cc
++@@ -2088,7 +2088,12 @@
++       GetWidget()->GetFocusManager()->ClearFocus();
++     }
++
++-    multi_contents_view_->GetInactiveContentsView()->SetWebContents(nullptr);
+++    multi_contents_view_->ExecuteOnEachVisibleContentsView(base::BindRepeating(
+++        [](views::WebView* active, ContentsWebView* view) {
+++          if (view != active) {
+++            view->SetWebContents(nullptr);
+++          }
+++        }, active_contents_view));
++     active_contents_view->SetWebContents(nullptr);
++   }
++
++@@ -3548,8 +3553,12 @@
++           browser_->GetTabStripModel()->GetActiveTab();
++
++       if (active_tab->GetSplit() == change.split_id) {
++-        multi_contents_view_->UpdateSplitVisualData(
++-            change.GetVisualsChange()->new_visual_data());
+++        if (change.GetVisualsChange()->new_visual_data().flare_layout()) {
+++          ShowSplitView(false);
+++        } else {
+++          multi_contents_view_->UpdateSplitVisualData(
+++              change.GetVisualsChange()->new_visual_data());
+++        }
++       }
++
++       if (change.GetVisualsChange()->reason() ==
++@@ -3570,12 +3579,25 @@
++           browser_->GetTabStripModel()->GetActiveTab();
++
++       if (active_tab->GetSplit() == change.split_id) {
++-        multi_contents_view_->SwapContentsInSplitView();
+++        if (browser_->GetTabStripModel()->GetSplitData(change.split_id)
+++                ->visual_data()->flare_layout()) {
+++          ShowSplitView(false);
+++        } else {
+++          multi_contents_view_->SwapContentsInSplitView();
+++        }
++       }
++       break;
++     }
++
++     case SplitTabChange::Type::kRemoved: {
+++      auto* model = browser_->GetTabStripModel();
+++      const auto* current = model->GetActiveTab();
+++      const auto current_split = current ? current->GetSplit() : std::nullopt;
+++      // A relocation publishes old-source removal after final selection. Its
+++      // old payload must not tear down the already-rendered destination tree.
+++      if (current_split && current_split != change.split_id &&
+++          model->ContainsSplit(*current_split) &&
+++          model->GetSplitData(*current_split)->visual_data()->flare_layout()) break;
++       content::WebContents* active_web_contents =
++           multi_contents_view_->GetActiveContentsView()->web_contents();
++
++@@ -4397,6 +4419,35 @@
++   }
++ }
++
+++bool BrowserView::SetFlareNestedResizeObserver(uint64_t owner,
+++    base::RepeatingClosure callback) {
+++  if (!owner || (flare_nested_resize_owner_ && flare_nested_resize_owner_ != owner))
+++    return false;
+++  if (!callback) {
+++    if (flare_nested_resize_owner_ != owner) return false;
+++    flare_nested_resize_callback_.Reset();
+++    flare_nested_resize_owner_ = 0;
+++  } else {
+++    flare_nested_resize_owner_ = owner;
+++    flare_nested_resize_callback_ = std::move(callback);
+++  }
+++  return true;
+++}
+++
+++void BrowserView::NotifyFlareNestedResizeCommitted() {
+++  const uint64_t owner = flare_nested_resize_owner_;
+++  if (!owner || !flare_nested_resize_callback_) return;
+++  // Persistence runs after model observers and the drag stack have unwound.
+++  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+++      FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserView> view, uint64_t owner) {
+++        if (view && view->flare_nested_resize_owner_ == owner &&
+++            view->flare_nested_resize_callback_) {
+++          auto callback = view->flare_nested_resize_callback_;
+++          callback.Run();
+++        }
+++      }, GetAsWeakPtr(), owner));
+++}
+++
++ void BrowserView::ShowSplitView(bool focus_active_view) {
++   const int active_index = browser_->GetTabStripModel()->active_index();
++
++@@ -4409,15 +4460,34 @@
++
++   std::vector<tabs::TabInterface*> split_tabs = split_data->ListTabs();
++
++-  for (size_t i = 0; tabs::TabInterface* tab : split_tabs) {
++-    multi_contents_view_->SetWebContentsAtIndex(tab->GetContents(), i++);
++-  }
++-  const int first_split_tab_index =
++-      browser_->GetTabStripModel()->GetIndexOfTab(split_tabs[0]);
++-  const int relative_active_position = active_index - first_split_tab_index;
++-  multi_contents_view_->SetActiveIndex(relative_active_position);
++-
++-  multi_contents_view_->UpdateSplitVisualData(*split_data->visual_data());
+++  const auto* visuals = split_data->visual_data();
+++  if (visuals->flare_layout()) {
+++    std::vector<MultiContentsView::FlarePaneBinding> bindings;
+++    split_tabs::FlareNestedLayout::Key active_key = 0;
+++    const auto handles = visuals->flare_leaf_handles();
+++    for (size_t i = 0; i < handles.size(); ++i) {
+++      const auto member = std::ranges::find_if(split_tabs, [handle = handles[i]](auto* tab) {
+++        return tab->GetHandle().raw_value() == handle;
+++      });
+++      CHECK(member != split_tabs.end());
+++      const auto key = visuals->flare_layout()->leaves()[i];
+++      bindings.push_back({key, (*member)->GetContents()});
+++      if ((*member)->IsActivated()) {
+++        active_key = key;
+++      }
+++    }
+++    CHECK(multi_contents_view_->SetFlareNestedLayout(
+++        *visuals->flare_layout(), bindings, active_key,
+++        multi_contents_view_->flare_layout_generation()));
+++  } else {
+++    for (size_t i = 0; tabs::TabInterface* tab : split_tabs) {
+++      multi_contents_view_->SetWebContentsAtIndex(tab->GetContents(), i++);
+++    }
+++    const int first_split_tab_index =
+++        browser_->GetTabStripModel()->GetIndexOfTab(split_tabs[0]);
+++    multi_contents_view_->SetActiveIndex(active_index - first_split_tab_index);
+++    multi_contents_view_->UpdateSplitVisualData(*visuals);
+++  }
++
++   // Set focus to the active contents avoid reentrency when setting the web
++   // contents within MultiContentsView. See crbug.com/458189541 and
++@@ -4446,20 +4516,25 @@
++
++   CHECK(split_tab_id.has_value());
++
++-  tabs::TabInterface* first_tab = browser_->GetTabStripModel()
++-                                      ->GetSplitData(split_tab_id.value())
++-                                      ->ListTabs()[0];
++-  const int first_split_tab_index =
++-      browser_->GetTabStripModel()->GetIndexOfTab(first_tab);
++-  const int relative_active_position = active_index - first_split_tab_index;
++-  multi_contents_view_->SetActiveIndex(relative_active_position);
++-
++-  // When active tab changes inside a split, it's generally due to focus change.
++-  // However, there are cases where inactive tab can be activated without a
++-  // focus change e.g. using tab shortcuts and in these cases update focus.
++-  if (GetWidget()->IsActive() &&
++-      multi_contents_view_->GetInactiveContentsView()->HasFocus()) {
++-    multi_contents_view_->GetActiveContentsView()->RequestFocus();
+++  const auto* data = browser_->GetTabStripModel()->GetSplitData(*split_tab_id);
+++  if (data->visual_data()->flare_layout()) {
+++    const auto handles = data->visual_data()->flare_leaf_handles();
+++    const auto active_handle = browser_->GetTabStripModel()->GetActiveTab()->GetHandle().raw_value();
+++    const auto found = std::ranges::find(handles, active_handle);
+++    CHECK(found != handles.end());
+++    multi_contents_view_->SetActiveIndex(found - handles.begin());
+++  } else {
+++    const int first_split_tab_index = browser_->GetTabStripModel()->GetIndexOfTab(
+++        data->ListTabs()[0]);
+++    multi_contents_view_->SetActiveIndex(active_index - first_split_tab_index);
+++  }
+++  if (GetWidget()->IsActive()) {
+++    for (auto* view : GetAllVisibleContentsWebViews()) {
+++      if (view != multi_contents_view_->GetActiveContentsView() && view->HasFocus()) {
+++        multi_contents_view_->GetActiveContentsView()->RequestFocus();
+++        break;
+++      }
+++    }
++   }
++ }
++
++@@ -4468,8 +4543,9 @@
++   return multi_contents_view_->IsInSplitView() &&
++          multi_contents_view_->GetActiveContentsView()->web_contents() ==
++              old_contents &&
++-         multi_contents_view_->GetInactiveContentsView()->web_contents() ==
++-             new_contents;
+++         new_contents != old_contents &&
+++         multi_contents_view_->GetContentsContainerViewFor(new_contents) &&
+++         multi_contents_view_->GetContentsContainerViewFor(new_contents)->GetVisible();
++ }
++
++ void BrowserView::UpdateTabModalDialogHost() {
++@@ -4517,12 +4593,10 @@
++
++ std::vector<ContentsWebView*> BrowserView::GetAllVisibleContentsWebViews() {
++   std::vector<ContentsWebView*> contents_views;
++-  contents_views.push_back(multi_contents_view_->GetActiveContentsView());
++-  ContentsWebView* inactive_contents_view =
++-      multi_contents_view_->GetInactiveContentsView();
++-  if (multi_contents_view_->IsInSplitView()) {
++-    contents_views.push_back(inactive_contents_view);
++-  }
+++  multi_contents_view_->ExecuteOnEachVisibleContentsView(base::BindRepeating(
+++      [](std::vector<ContentsWebView*>* views, ContentsWebView* view) {
+++        views->push_back(view);
+++      }, &contents_views));
++   return contents_views;
++ }
++
++@@ -5536,7 +5610,11 @@
++   if (updated_state) {
++     split_tabs::SplitTabData* split_data =
++         browser_->GetTabStripModel()->GetSplitData(new_tab->GetSplit().value());
++-    multi_contents_view_->ShowSplitView(*split_data->visual_data());
+++    if (split_data->visual_data()->flare_layout()) {
+++      ShowSplitView(false);
+++    } else {
+++      multi_contents_view_->ShowSplitView(*split_data->visual_data());
+++    }
++   } else if (current_state != updated_state) {
++     multi_contents_view_->CloseSplitView();
++   } else {
++diff --git chrome/browser/ui/views/frame/browser_view.h chrome/browser/ui/views/frame/browser_view.h
++--- chrome/browser/ui/views/frame/browser_view.h
+++++ chrome/browser/ui/views/frame/browser_view.h
++@@ -12,6 +12,7 @@
++ #include <vector>
++
++ #include "base/callback_list.h"
+++#include "base/functional/callback.h"
++ #include "base/containers/enum_set.h"
++ #include "base/gtest_prod_util.h"
++ #include "base/memory/raw_ptr.h"
++@@ -316,6 +317,10 @@
++   base::WeakPtr<BrowserView> GetAsWeakPtr() {
++     return weak_ptr_factory_.GetWeakPtr();
++   }
+++
+++  // Optional window-owned observer for committed Flare divider changes.
+++  bool SetFlareNestedResizeObserver(uint64_t owner, base::RepeatingClosure callback);
+++  void NotifyFlareNestedResizeCommitted();
++
++   views::LabelButton* GetGlicButton();
++
++@@ -1423,6 +1428,8 @@
++   base::EnumSet<TabStripAndWebAppViewsReparentedState>
++       tab_strip_web_apps_reparented_state_;
++
+++  uint64_t flare_nested_resize_owner_ = 0;
+++  base::RepeatingClosure flare_nested_resize_callback_;
++   mutable base::WeakPtrFactory<BrowserView> weak_ptr_factory_{this};
++ };
++
++diff --git chrome/browser/ui/views/frame/multi_contents_view.cc chrome/browser/ui/views/frame/multi_contents_view.cc
++--- chrome/browser/ui/views/frame/multi_contents_view.cc
+++++ chrome/browser/ui/views/frame/multi_contents_view.cc
++@@ -9,6 +9,7 @@
++
++ #include "base/check_deref.h"
++ #include "base/command_line.h"
+++#include "base/i18n/rtl.h"
++ #include "base/notreached.h"
++ #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
++ #include "chrome/browser/browser_process.h"
++@@ -48,6 +49,9 @@
++ #include "ui/gfx/geometry/outsets.h"
++ #include "ui/gfx/geometry/rect.h"
++ #include "ui/gfx/geometry/rounded_corners_f.h"
+++#include "ui/views/controls/resize_area.h"
+++#include "ui/events/keycodes/keyboard_codes.h"
+++#include "ui/views/accessibility/view_accessibility.h"
++ #include "ui/views/layout/flex_layout_types.h"
++ #include "ui/views/layout/layout_types.h"
++ #include "ui/views/layout/proposed_layout.h"
++@@ -55,6 +59,146 @@
++
++ namespace {
++ constexpr int kSnapDistance = 15;
+++}
+++
+++// Each handle retains its identity while a layout is being resized.
+++class FlareNestedResizeArea : public views::ResizeArea,
+++                            public views::ResizeAreaDelegate {
+++ public:
+++  METADATA_HEADER(FlareNestedResizeArea, views::ResizeArea)
+++ public:
+++  explicit FlareNestedResizeArea(MultiContentsView* owner)
+++      : views::ResizeArea(this), owner_(owner) {
+++    SetFocusBehavior(FocusBehavior::ALWAYS);
+++    GetViewAccessibility().SetName(u"Resize split pane");
+++  }
+++  void BlockUntilNextPress() { blocked_ = true; }
+++  void Bind(const split_tabs::FlareNestedLayout::Divider& divider) {
+++    branch_ = divider.branch;
+++    before_child_ = divider.before_child;
+++    set_axis(divider.axis == split_tabs::FlareNestedLayout::Axis::kHorizontal
+++                 ? Axis::kHorizontal : Axis::kVertical);
+++  }
+++  bool OnMousePressed(const ui::MouseEvent& event) override {
+++    blocked_ = false;
+++    RequestFocus();
+++    return views::ResizeArea::OnMousePressed(event);
+++  }
+++  void OnGestureEvent(ui::GestureEvent* event) override {
+++    if (event->type() == ui::EventType::kGestureTapDown) blocked_ = false;
+++    views::ResizeArea::OnGestureEvent(event);
+++  }
+++  void OnMouseCaptureLost() override {
+++    blocked_ = true;
+++    owner_->CancelFlareResize();
+++    views::ResizeArea::OnMouseCaptureLost();
+++  }
+++  bool OnKeyPressed(const ui::KeyEvent& event) override {
+++    if (event.key_code() == ui::VKEY_ESCAPE) {
+++      blocked_ = true;
+++      owner_->CancelFlareResize();
+++      return true;
+++    }
+++    int delta = 0;
+++    if (axis() == Axis::kHorizontal) {
+++      if (event.key_code() == ui::VKEY_LEFT) delta = -10;
+++      if (event.key_code() == ui::VKEY_RIGHT) delta = 10;
+++    } else {
+++      if (event.key_code() == ui::VKEY_UP) delta = -10;
+++      if (event.key_code() == ui::VKEY_DOWN) delta = 10;
+++    }
+++    if (!delta) return false;
+++    owner_->CancelFlareResize();
+++    owner_->ResizeFlareDivider(branch_, before_child_, delta, true);
+++    return true;
+++  }
+++  void OnResize(int delta, bool done) override {
+++    if (blocked_) return;
+++    // ResizeArea reverses horizontal RTL deltas; the tree uses physical axes.
+++    if (axis() == Axis::kHorizontal && base::i18n::IsRTL()) delta = -delta;
+++    owner_->ResizeFlareDivider(branch_, before_child_, delta, done);
+++  }
+++ private:
+++  raw_ptr<MultiContentsView> owner_;
+++  split_tabs::FlareNestedLayout::Key branch_ = 0;
+++  size_t before_child_ = 0;
+++  bool blocked_ = false;
+++};
+++
+++BEGIN_METADATA(FlareNestedResizeArea)
+++END_METADATA
+++
+++void MultiContentsView::CancelFlareResize() {
+++  for (const auto& divider : flare_dividers_) {
+++    if (divider) divider->BlockUntilNextPress();
+++  }
+++  const bool changed = flare_resize_draft_.has_value();
+++  flare_resize_origin_.reset();
+++  flare_resize_draft_.reset();
+++  if (changed) InvalidateLayout();
+++}
+++
+++void MultiContentsView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+++  if (previous_bounds.size() != size()) CancelFlareResize();
+++  views::View::OnBoundsChanged(previous_bounds);
+++}
+++
+++void MultiContentsView::AddedToWidget() {
+++  views::View::AddedToWidget();
+++  flare_widget_observation_.Observe(GetWidget());
+++}
+++
+++void MultiContentsView::OnWidgetBoundsChanged(views::Widget*, const gfx::Rect&) {
+++  CancelFlareResize();
+++}
+++
+++void MultiContentsView::OnWidgetActivationChanged(views::Widget*, bool active) {
+++  if (!active) CancelFlareResize();
+++}
+++
+++void MultiContentsView::OnWidgetDestroying(views::Widget*) {
+++  CancelFlareResize();
+++  flare_widget_observation_.Reset();
+++}
+++
+++void MultiContentsView::RemovedFromWidget() {
+++  CancelFlareResize();
+++  flare_widget_observation_.Reset();
+++  views::View::RemovedFromWidget();
+++}
+++
+++void MultiContentsView::ResizeFlareDivider(
+++    split_tabs::FlareNestedLayout::Key branch, size_t before_child,
+++    int delta, bool done) {
+++  if (!flare_nested_layout_) return;
+++  if (!flare_resize_origin_) {
+++    flare_resize_origin_ = flare_nested_layout_;
+++    flare_resize_viewport_ = flare_layout_viewport_;
+++    flare_resize_generation_ = flare_layout_generation_;
+++    flare_resize_model_generation_ = delegate_->FlareSplitGeneration();
+++  }
+++  if (flare_resize_generation_ != flare_layout_generation_ ||
+++      flare_resize_viewport_ != flare_layout_viewport_ ||
+++      flare_resize_model_generation_ != delegate_->FlareSplitGeneration()) {
+++    CancelFlareResize();
+++    return;
+++  }
+++  auto next = flare_resize_origin_->WithDividerDelta(
+++      branch, before_child, delta, flare_resize_viewport_.width(),
+++      flare_resize_viewport_.height(),
+++      MultiContentsResizeArea::kHandleResizeAxisSize +
+++          2 * MultiContentsResizeArea::kHandleResizeAxisPadding,
+++      min_contents_size_for_testing_.value_or(100));
+++  if (!next) { CancelFlareResize(); return; }
+++  flare_resize_draft_ = next;
+++  InvalidateLayout();
+++  if (!done) return;
+++  const auto original = *flare_resize_origin_;
+++  const uint64_t generation = flare_resize_model_generation_;
+++  CancelFlareResize();
+++  // Consume the draft before synchronous model observers can change the tree.
+++  if (*next != original)
+++    delegate_->CommitFlareSplitResize(original, *next, generation);
++ }
++
++ void MultiContentsView::ContentsSeparators::Reset() {
++@@ -189,6 +333,9 @@
++ }
++
++ MultiContentsView::~MultiContentsView() {
+++  CancelFlareResize();
+++  flare_widget_observation_.Reset();
+++  flare_dividers_.fill(nullptr);
++   // Clear the map and vectors before `RemoveAllChildViews()` to avoid having
++   // dangling pointers.
++   container_focusable_map_.clear();
++@@ -321,6 +468,8 @@
++     active_index_ = 0;
++   }
++   if (flare_nested_layout_) {
+++    CancelFlareResize();
+++    for (const auto& divider : flare_dividers_) divider->SetVisible(false);
++     flare_nested_layout_.reset();
++     ++flare_layout_generation_;
++   }
++@@ -388,6 +537,23 @@
++   }
++   if (!active) {
++     return false;
+++  }
+++  if (flare_nested_layout_ == layout &&
+++      std::ranges::equal(bindings,
+++                        std::span(contents_container_views_).first(bindings.size()),
+++                        [](const auto& binding, const auto& container) {
+++                          return binding.contents == container->contents_view()->web_contents();
+++                        })) {
+++    SetActiveIndex(static_cast<int>(*active));
+++    return true;
+++  }
+++  // Ordinary tabs retain their stock view/focus hierarchy. Divider controls
+++  // belong to a realized nested layout and are created only when needed.
+++  for (auto& divider : flare_dividers_) {
+++    if (!divider) {
+++      divider = AddChildView(std::make_unique<FlareNestedResizeArea>(this));
+++      divider->SetVisible(false);
+++    }
++   }
++   while (contents_container_views_.size() < bindings.size()) {
++     auto* container =
++@@ -429,6 +595,7 @@
++     }
++   }
++   contents_container_views_ = std::move(ordered);
+++  CancelFlareResize();
++   flare_nested_layout_ = layout;
++   ++flare_layout_generation_;
++   initial_start_size_on_resize_.reset();
++@@ -483,8 +650,10 @@
++
++ void MultiContentsView::ExecuteOnEachVisibleContentsView(
++     base::RepeatingCallback<void(ContentsWebView*)> callback) {
+++  callback.Run(GetActiveContentsView());
++   for (auto& contents_container_view : contents_container_views_) {
++-    if (contents_container_view->GetVisible()) {
+++    if (contents_container_view->GetVisible() &&
+++        contents_container_view != GetActiveContentsContainerView()) {
++       callback.Run(contents_container_view->contents_view());
++     }
++   }
++@@ -654,7 +823,9 @@
++     available_space.Inset(split_view_insets_);
++   }
++   if (flare_nested_layout_) {
++-    const auto geometry = flare_nested_layout_->Calculate(
+++    flare_layout_viewport_ = available_space.size();
+++    const auto& displayed = flare_resize_draft_ ? *flare_resize_draft_ : *flare_nested_layout_;
+++    const auto geometry = displayed.Calculate(
++         available_space.width(), available_space.height(),
++         MultiContentsResizeArea::kHandleResizeAxisSize +
++             2 * MultiContentsResizeArea::kHandleResizeAxisPadding);
++@@ -667,10 +838,25 @@
++                            pane.width, pane.height);
++         // Views mirrors child x coordinates in RTL. Flare's tree uses physical
++         // placement, so compensate once at this rendering boundary.
++-        bounds.set_x(GetMirroredXForRect(bounds));
+++        if (base::i18n::IsRTL()) {
+++          bounds.set_x(width - bounds.right());
+++        }
++       }
++       layouts.child_layouts.emplace_back(contents_container_views_[i].get(),
++                                          i < geometry.pane_count, bounds);
+++    }
+++    for (size_t i = 0; i < flare_dividers_.size(); ++i) {
+++      gfx::Rect bounds;
+++      if (i < geometry.divider_count) {
+++        const auto& divider = geometry.dividers[i];
+++        flare_dividers_[i]->Bind(divider);
+++        const auto& rect = divider.bounds;
+++        bounds = gfx::Rect(available_space.x() + rect.x,
+++                           available_space.y() + rect.y, rect.width, rect.height);
+++        if (base::i18n::IsRTL()) bounds.set_x(width - bounds.right());
+++      }
+++      layouts.child_layouts.emplace_back(flare_dividers_[i].get(),
+++                                         i < geometry.divider_count, bounds);
++     }
++     layouts.child_layouts.emplace_back(resize_area_.get(), false, gfx::Rect());
++     layouts.child_layouts.emplace_back(drop_target_view_.get(), false, gfx::Rect());
++diff --git chrome/browser/ui/views/frame/multi_contents_view.h chrome/browser/ui/views/frame/multi_contents_view.h
++--- chrome/browser/ui/views/frame/multi_contents_view.h
+++++ chrome/browser/ui/views/frame/multi_contents_view.h
++@@ -12,6 +12,9 @@
++ #include "base/functional/callback_forward.h"
++ #include "base/gtest_prod_util.h"
++ #include "base/memory/raw_ptr.h"
+++#include "base/scoped_observation.h"
+++#include "ui/views/widget/widget.h"
+++#include "ui/views/widget/widget_observer.h"
++ #include "chrome/browser/ui/tabs/split_tab_highlight_controller.h"
++ #include "chrome/browser/ui/ui_features.h"
++ #include "chrome/browser/ui/views/frame/contents_container_view.h"
++@@ -31,6 +34,7 @@
++ class MultiContentsBackgroundView;
++ class MultiContentsDropTargetView;
++ class MultiContentsResizeArea;
+++class FlareNestedResizeArea;
++ class MultiContentsViewDelegate;
++ class MultiContentsViewDropTargetController;
++ class MultiContentsViewMiniToolbar;
++@@ -52,6 +56,7 @@
++ class MultiContentsView
++     : public views::View,
++       public views::ResizeAreaDelegate,
+++      public views::WidgetObserver,
++       public views::LayoutDelegate,
++       public split_tabs::SplitTabHighlightController::Delegate {
++   METADATA_HEADER(MultiContentsView, views::View)
++@@ -235,6 +240,16 @@
++       const ContentsContainerView* container) const;
++
++  private:
+++  friend class FlareNestedResizeArea;
+++  void ResizeFlareDivider(split_tabs::FlareNestedLayout::Key branch, size_t before_child, int delta, bool done);
+++  void CancelFlareResize();
+++  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+++  void AddedToWidget() override;
+++  void RemovedFromWidget() override;
+++  void OnWidgetBoundsChanged(views::Widget* widget, const gfx::Rect& bounds) override;
+++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
+++  void OnWidgetDestroying(views::Widget* widget) override;
+++
++   FRIEND_TEST_ALL_PREFIXES(MultiContentsViewBrowserTest, DropTargetLayout);
++   FRIEND_TEST_ALL_PREFIXES(MultiContentsViewBrowserTest,
++                            LeadingSeparatorLayout);
++@@ -343,6 +358,16 @@
++
++   std::optional<split_tabs::FlareNestedLayout> flare_nested_layout_;
++   uint64_t flare_layout_generation_ = 0;
+++  std::array<raw_ptr<FlareNestedResizeArea>, 3> flare_dividers_{};
+++  std::optional<split_tabs::FlareNestedLayout> flare_resize_origin_;
+++  std::optional<split_tabs::FlareNestedLayout> flare_resize_draft_;
+++  gfx::Size flare_resize_viewport_;
+++  uint64_t flare_resize_generation_ = 0;
+++  uint64_t flare_resize_model_generation_ = 0;
+++  mutable gfx::Size flare_layout_viewport_;
+++  base::ScopedObservation<views::Widget, views::WidgetObserver>
+++      flare_widget_observation_{this};
+++
++
++   // Current ratio of |contents_views_|'s first ContentsContainerView's width /
++   // overall contents view width.
++diff --git chrome/browser/ui/views/frame/multi_contents_view_delegate.cc chrome/browser/ui/views/frame/multi_contents_view_delegate.cc
++--- chrome/browser/ui/views/frame/multi_contents_view_delegate.cc
+++++ chrome/browser/ui/views/frame/multi_contents_view_delegate.cc
++@@ -14,6 +14,7 @@
++ #include "chrome/browser/ui/tabs/tab_strip_model.h"
++ #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
++ #include "chrome/browser/ui/views/frame/multi_contents_drop_target_view.h"
+++#include "chrome/browser/ui/views/frame/browser_view.h"
++ #include "components/sessions/core/session_id.h"
++ #include "components/split_tabs/split_tab_visual_data.h"
++ #include "components/tabs/public/split_tab_data.h"
++@@ -173,3 +174,25 @@
++       split_tabs::SplitTabCreatedSource::kDragAndDropTab);
++   tab_strip_model_->ActivateTabAt(inserted_tab_idx);
++ }
+++
+++uint64_t MultiContentsViewDelegateImpl::FlareSplitGeneration() const {
+++  return tab_strip_model_->flare_split_generation();
+++}
+++
+++bool MultiContentsViewDelegateImpl::CommitFlareSplitResize(
+++    const split_tabs::FlareNestedLayout& original,
+++    const split_tabs::FlareNestedLayout& resized, uint64_t generation) {
+++  if (generation != tab_strip_model_->flare_split_generation() ||
+++      !tab_strip_model_->flare_split_can_mutate()) return false;
+++  const auto* active = tab_strip_model_->GetActiveTab();
+++  if (!active || !active->GetSplit()) return false;
+++  const auto id = *active->GetSplit();
+++  const auto* data = tab_strip_model_->GetSplitData(id);
+++  if (!data || data->visual_data()->flare_layout() != original) return false;
+++  auto visual = *data->visual_data();
+++  if (!visual.SetFlareLayout(resized, visual.flare_leaf_handles())) return false;
+++  if (!tab_strip_model_->UpdateFlareNestedSplit(id, std::move(visual))) return false;
+++  if (auto* view = BrowserView::GetBrowserViewForBrowser(&browser_.get()))
+++    view->NotifyFlareNestedResizeCommitted();
+++  return true;
+++}
++diff --git chrome/browser/ui/views/frame/multi_contents_view_delegate.h chrome/browser/ui/views/frame/multi_contents_view_delegate.h
++--- chrome/browser/ui/views/frame/multi_contents_view_delegate.h
+++++ chrome/browser/ui/views/frame/multi_contents_view_delegate.h
++@@ -6,6 +6,7 @@
++ #define CHROME_BROWSER_UI_VIEWS_FRAME_MULTI_CONTENTS_VIEW_DELEGATE_H_
++
++ #include "chrome/browser/ui/views/frame/multi_contents_view_drop_target_controller.h"
+++#include "components/split_tabs/flare_nested_layout.h"
++
++ class TabStripModel;
++ class BrowserWindowInterface;
++@@ -22,6 +23,10 @@
++   virtual void WebContentsFocused(content::WebContents* contents) = 0;
++   virtual void ResizeWebContents(double ratio, bool done_resizing) = 0;
++   virtual void ReverseWebContents() = 0;
+++  virtual uint64_t FlareSplitGeneration() const { return 0; }
+++  virtual bool CommitFlareSplitResize(const split_tabs::FlareNestedLayout& original,
+++      const split_tabs::FlareNestedLayout& resized, uint64_t generation) { return false; }
+++
++ };
++
++ // Executes browser and tabstrip dependent behaviors on behalf of a
++@@ -45,6 +50,10 @@
++   // Reverses the order of split tabs.
++   // Must already be in a split.
++   void ReverseWebContents() override;
+++  uint64_t FlareSplitGeneration() const override;
+++  bool CommitFlareSplitResize(const split_tabs::FlareNestedLayout& original,
+++      const split_tabs::FlareNestedLayout& resized, uint64_t generation) override;
+++
++
++   // Creates a new tab for the first valid URL in `urls` and creates a split
++   // with it and the active tab. If all URLs are blocked, then it will open
++diff --git chrome/browser/ui/views/tabs/browser_tab_strip_controller.cc chrome/browser/ui/views/tabs/browser_tab_strip_controller.cc
++--- chrome/browser/ui/views/tabs/browser_tab_strip_controller.cc
+++++ chrome/browser/ui/views/tabs/browser_tab_strip_controller.cc
++@@ -766,30 +766,33 @@
++         SplitTabChange::SplitTabAddReason::kSplitTabUpdated) {
++       tabstrip_->StopAnimating();
++     }
++-  } else if (change.type == SplitTabChange::Type::kRemoved) {
++-    std::vector<int> split_indices;
++-    std::transform(
++-        change.GetRemovedChange()->tabs().begin(),
++-        change.GetRemovedChange()->tabs().end(),
++-        std::back_inserter(split_indices),
++-        [](const std::pair<tabs::TabInterface*, int>& p) { return p.second; });
++-
++-    tabstrip_->OnSplitRemoved(split_indices);
++-
++-    // Stop animating if we are updating an active split.
++-    if (change.GetRemovedChange()->reason() ==
++-        SplitTabChange::SplitTabRemoveReason::kSplitTabUpdated) {
+++  } else if (change.type == SplitTabChange::Type::kRemoved ||
+++             change.type == SplitTabChange::Type::kContentsChanged) {
+++    std::vector<std::pair<int, std::optional<split_tabs::SplitTabId>>> membership;
+++    auto collect = [&](const auto& tabs) {
+++      for (const auto& [tab, previous_index] : tabs) {
+++        // Event indices describe the event's prior snapshot. Resolve identity
+++        // against the committed model; a tab may now belong to another split.
+++        const int index = model_->GetIndexOfTab(tab);
+++        if (index == TabStripModel::kNoTab) continue;
+++        if (std::ranges::any_of(membership, [index](const auto& entry) {
+++              return entry.first == index;
+++            })) continue;
+++        membership.emplace_back(index, tab->GetSplit());
+++      }
+++    };
+++    if (change.type == SplitTabChange::Type::kRemoved) {
+++      collect(change.GetRemovedChange()->tabs());
+++    } else {
+++      collect(change.GetContentsChange()->prev_tabs());
+++      collect(change.GetContentsChange()->new_tabs());
+++    }
+++    tabstrip_->OnSplitMembershipChanged(membership);
+++    if (change.type == SplitTabChange::Type::kContentsChanged ||
+++        change.GetRemovedChange()->reason() ==
+++            SplitTabChange::SplitTabRemoveReason::kSplitTabUpdated) {
++       tabstrip_->StopAnimating();
++     }
++-  } else if (change.type == SplitTabChange::Type::kContentsChanged) {
++-    std::vector<int> split_indices;
++-    std::transform(
++-        change.GetContentsChange()->new_tabs().begin(),
++-        change.GetContentsChange()->new_tabs().end(),
++-        std::back_inserter(split_indices),
++-        [](const std::pair<tabs::TabInterface*, int>& p) { return p.second; });
++-    tabstrip_->OnSplitContentsChanged(split_indices);
++-    tabstrip_->StopAnimating();
++   }
++ }
++
++diff --git chrome/browser/ui/views/tabs/common/split_tab_view.cc chrome/browser/ui/views/tabs/common/split_tab_view.cc
++--- chrome/browser/ui/views/tabs/common/split_tab_view.cc
+++++ chrome/browser/ui/views/tabs/common/split_tab_view.cc
++@@ -145,7 +145,7 @@
++     return std::nullopt;
++   }
++
++-  CHECK_EQ(collection_node_->children().size(), 2ul);
+++  if (collection_node_->children().size() != 2ul) return std::nullopt;
++
++   const auto& start_node = collection_node_->children()[0];
++   gfx::Point start_loc = views::View::ConvertPointToTarget(
++diff --git chrome/browser/ui/views/tabs/tab/tab_accessibility.cc chrome/browser/ui/views/tabs/tab/tab_accessibility.cc
++--- chrome/browser/ui/views/tabs/tab/tab_accessibility.cc
+++++ chrome/browser/ui/views/tabs/tab/tab_accessibility.cc
++@@ -4,6 +4,7 @@
++
++ #include "chrome/browser/ui/views/tabs/tab/tab_accessibility.h"
++
+++#include "base/i18n/number_formatting.h"
++ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++ #include "chrome/browser/ui/location_bar/location_bar.h"
++ #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
++@@ -115,10 +116,21 @@
++     int tab_index_in_split = std::distance(
++         tabs_in_split.begin(),
++         std::find(tabs_in_split.begin(), tabs_in_split.end(), tab));
++-    title = l10n_util::GetStringFUTF16(
++-        GetAccessibleTabLabelFormatStringForSplit(
++-            split_data->visual_data()->split_layout(), tab_index_in_split),
++-        title);
+++    const auto* visuals = split_data->visual_data();
+++    if (visuals->flare_layout()) {
+++      // Flare's layout owns pane reading order. A native tab-strip index is not
+++      // a left/right position in a nested or n-ary tree.
+++      const auto& handles = visuals->flare_leaf_handles();
+++      const auto leaf = std::ranges::find(handles, tab->GetHandle().raw_value());
+++      if (leaf != handles.end()) {
+++        title += u" (" + base::FormatNumber(std::distance(handles.begin(), leaf) + 1) +
+++                 u"/" + base::FormatNumber(handles.size()) + u")";
+++      }
+++    } else {
+++      title = l10n_util::GetStringFUTF16(
+++          GetAccessibleTabLabelFormatStringForSplit(
+++              visuals->split_layout(), tab_index_in_split), title);
+++    }
++   }
++
++   if (const std::optional<tab_groups::TabGroupId> group = tab->GetGroup()) {
++diff --git chrome/browser/ui/views/tabs/tab_strip.cc chrome/browser/ui/views/tabs/tab_strip.cc
++--- chrome/browser/ui/views/tabs/tab_strip.cc
+++++ chrome/browser/ui/views/tabs/tab_strip.cc
++@@ -1480,20 +1480,21 @@
++   tab_container_->OnSplitCreated(split_indices);
++ }
++
++-void TabStrip::OnSplitRemoved(const std::vector<int>& split_indices) {
++-  for (const int split_index : split_indices) {
++-    tab_at(split_index)->SetSplit(std::nullopt);
++-  }
++-
++-  tab_container_->OnSplitRemoved(split_indices);
++-}
++-
++-void TabStrip::OnSplitContentsChanged(const std::vector<int>& split_indices) {
++-  for (const int split_index : split_indices) {
++-    tab_at(split_index)->UpdateAccessibleName();
++-  }
++-
++-  tab_container_->OnSplitContentsChanged(split_indices);
+++void TabStrip::OnSplitMembershipChanged(
+++    const std::vector<std::pair<int, std::optional<split_tabs::SplitTabId>>>& membership) {
+++  std::vector<int> split_indices;
+++  std::vector<int> unsplit_indices;
+++  // Install every assignment before invoking the container. SetSplit also
+++  // updates accessibility from the committed model.
+++  for (const auto& [index, split] : membership) {
+++    tab_at(index)->SetSplit(split);
+++    (split ? split_indices : unsplit_indices).push_back(index);
+++  }
+++  if (!unsplit_indices.empty()) tab_container_->OnSplitRemoved(unsplit_indices);
+++  if (!split_indices.empty()) {
+++    tab_container_->OnSplitCreated(split_indices);
+++    tab_container_->OnSplitContentsChanged(split_indices);
+++  }
++ }
++
++ void TabStrip::SetSelection(const ui::ListSelectionModel& new_selection) {
++diff --git chrome/browser/ui/views/tabs/tab_strip.h chrome/browser/ui/views/tabs/tab_strip.h
++--- chrome/browser/ui/views/tabs/tab_strip.h
+++++ chrome/browser/ui/views/tabs/tab_strip.h
++@@ -187,11 +187,10 @@
++   void OnSplitCreated(const std::vector<int>& split_indices,
++                       split_tabs::SplitTabId split_id);
++
++-  // Updates the tab slot view split state and animates to bounds.
++-  void OnSplitRemoved(const std::vector<int>& split_indices);
++-
++-  // Updates the tab slot view split state and animates to bounds.
++-  void OnSplitContentsChanged(const std::vector<int>& split_indices);
+++  // Installs current model membership before notifying the container. A split
+++  // contents change can transfer membership, not just reorder existing tabs.
+++  void OnSplitMembershipChanged(const std::vector<std::pair<
+++      int, std::optional<split_tabs::SplitTabId>>>& membership);
++
++   // Invoked when the selection is updated.
++   void SetSelection(const ui::ListSelectionModel& new_selection);
++diff --git chrome/browser/ui/views/toolbar/split_tabs_button.cc chrome/browser/ui/views/toolbar/split_tabs_button.cc
++--- chrome/browser/ui/views/toolbar/split_tabs_button.cc
+++++ chrome/browser/ui/views/toolbar/split_tabs_button.cc
++@@ -213,6 +213,10 @@
++     const split_tabs::SplitTabActiveLocation location =
++         split_tabs::GetLastActiveTabLocation(tab_strip_model,
++                                              active_tab->GetSplit().value());
+++    if (location == split_tabs::SplitTabActiveLocation::kNested) {
+++      SetVectorIcon(features::IsRoundedIconsEnabled() ? kSplitSceneIcon : kSplitSceneOldIcon);
+++      return;
+++    }
++     constexpr auto kOldIcons = base::MakeFixedFlatMap<
++         split_tabs::SplitTabActiveLocation, const gfx::VectorIcon*>({
++         {split_tabs::SplitTabActiveLocation::kStart, &kSplitSceneLeftOldIcon},
++@@ -273,6 +277,8 @@
++                                              split_tab_id.value());
++     const bool is_rtl = base::i18n::IsRTL();
++     switch (location) {
+++      case split_tabs::SplitTabActiveLocation::kNested:
+++        break;
++       case split_tabs::SplitTabActiveLocation::kStart:
++         string_id =
++             is_rtl ? IDS_ACCNAME_SPLIT_TABS_TOOLBAR_BUTTON_ENABLED_RIGHT_ACTIVE
++diff --git chrome/browser/ui/views/toolbar/split_tabs_button_interactive_ui_test.cc chrome/browser/ui/views/toolbar/split_tabs_button_interactive_ui_test.cc
++--- chrome/browser/ui/views/toolbar/split_tabs_button_interactive_ui_test.cc
+++++ chrome/browser/ui/views/toolbar/split_tabs_button_interactive_ui_test.cc
++@@ -391,6 +391,8 @@
++                                              active_tab->GetSplit().value());
++     const bool is_rtl = base::i18n::IsRTL();
++     switch (location) {
+++      case split_tabs::SplitTabActiveLocation::kNested:
+++        return l10n_util::GetStringUTF16(IDS_ACCNAME_SPLIT_TABS_TOOLBAR_BUTTON_PINNED);
++       case split_tabs::SplitTabActiveLocation::kStart:
++         return l10n_util::GetStringUTF16(
++             is_rtl ? IDS_ACCNAME_SPLIT_TABS_TOOLBAR_BUTTON_ENABLED_RIGHT_ACTIVE
++diff --git chrome/browser/ui/webui/webui_toolbar/utils/split_tabs_utils.cc chrome/browser/ui/webui/webui_toolbar/utils/split_tabs_utils.cc
++--- chrome/browser/ui/webui/webui_toolbar/utils/split_tabs_utils.cc
+++++ chrome/browser/ui/webui/webui_toolbar/utils/split_tabs_utils.cc
++@@ -32,6 +32,9 @@
++         tab_strip_model, tab_strip_model->GetActiveTab()->GetSplit().value());
++
++     switch (location) {
+++      case split_tabs::SplitTabActiveLocation::kNested:
+++        // Keep is_split true without inventing a binary side.
+++        break;
++       case split_tabs::SplitTabActiveLocation::kStart:
++         status.location = toolbar_ui_api::mojom::SplitTabActiveLocation::kStart;
++         break;
++diff --git components/split_tabs/flare_nested_layout.h components/split_tabs/flare_nested_layout.h
++--- components/split_tabs/flare_nested_layout.h
+++++ components/split_tabs/flare_nested_layout.h
++@@ -11,6 +11,7 @@
++ #include <cstddef>
++ #include <cstdint>
++ #include <optional>
+++#include <limits>
++ #include <span>
++
++ namespace split_tabs {
++@@ -49,6 +50,10 @@
++     size_t before_child = 0;
++     Axis axis = Axis::kHorizontal;
++     Rect bounds;
+++    // Sizes of the two adjacent child subtrees along this divider's axis.
+++    // Produced by the same partition calculation as bounds, excluding gaps.
+++    int before_extent = 0;
+++    int after_extent = 0;
++   };
++   struct Geometry {
++     std::array<Pane, kMaxLeaves> panes{};
++@@ -110,6 +115,127 @@
++     Place(0, {0, 0, std::max(0, width), std::max(0, height)},
++           std::max(0, divider_size), result);
++     return result;
+++  }
+++
+++  // Return a resized value from a physical-pixel delta relative to this
+++  // layout's geometry. before_child is the right/bottom child's index (1..n-1).
+++  // Only adjacent sibling weights change; their combined relative weight and
+++  // all identities/order/other weights remain intact. minimum_extent applies
+++  // to each adjacent child subtree, shrinking symmetrically when space is tight.
+++  // Zero usable pair extent, invalid input, or an unrepresentable result fails
+++  // without changing this value. A zero delta is an exact no-op.
+++  std::optional<FlareNestedLayout> WithDividerDelta(
+++      Key branch, size_t before_child, double physical_delta,
+++      int width, int height, int divider_size, int minimum_extent) const {
+++    if (!branch || !std::isfinite(physical_delta) || width < 0 || height < 0 ||
+++        divider_size < 0 || minimum_extent < 0) {
+++      return std::nullopt;
+++    }
+++    const auto node = std::find_if(nodes().begin(), nodes().end(),
+++                                  [branch](const Node& n) { return n.key == branch; });
+++    if (node == nodes().end() || !before_child || before_child >= node->child_count) {
+++      return std::nullopt;
+++    }
+++    const auto geometry = Calculate(width, height, divider_size);
+++    const auto dividers = std::span(geometry.dividers).first(geometry.divider_count);
+++    const auto divider = std::find_if(dividers.begin(), dividers.end(),
+++        [branch, before_child](const Divider& d) {
+++          return d.branch == branch && d.before_child == before_child;
+++        });
+++    if (divider == dividers.end()) {
+++      return std::nullopt;
+++    }
+++    const double pair_extent = static_cast<double>(divider->before_extent) + divider->after_extent;
+++    if (pair_extent <= 0) {
+++      return std::nullopt;
+++    }
+++    if (physical_delta == 0) {
+++      return *this;
+++    }
+++    const double minimum = std::min(static_cast<double>(minimum_extent), pair_extent / 2);
+++    // Clamp the delta before adding it, so finite extreme input cannot overflow.
+++    const double before = divider->before_extent;
+++    const double position = before + std::clamp(physical_delta, minimum - before,
+++                                               pair_extent - minimum - before);
+++    const size_t first = before_child - 1;
+++    const double a = node->weights[first], b = node->weights[before_child];
+++    const double scale = std::max(a, b);
+++    const double total = a / scale + b / scale;
+++    // Work in scaled units: two valid DBL_MAX weights must not overflow when
+++    // combined. Also bound the share so each resulting weight remains finite
+++    // and strictly positive, even at denormal and near-DBL_MAX scales.
+++    const double smallest = std::numeric_limits<double>::denorm_min();
+++    const double smallest_unit = std::max(smallest, smallest / scale);
+++    const double largest_unit = scale <= 1 ? total
+++        : std::min(total, std::numeric_limits<double>::max() / scale);
+++    const double low = std::max({minimum / pair_extent, smallest_unit / total,
+++                                1 - largest_unit / total, smallest});
+++    const double high = std::min({1 - minimum / pair_extent, largest_unit / total,
+++                                 1 - smallest_unit / total, std::nextafter(1.0, 0.0)});
+++    if (low > high) {
+++      return std::nullopt;
+++    }
+++    const double share = std::clamp(position / pair_extent, low, high);
+++    double next_a = scale * std::min(largest_unit, total * share);
+++    double next_b = scale * std::min(largest_unit, total * (1 - share));
+++    // When the ordinary sum is representable, preserve that exact combined
+++    // weight rather than independently rounding both products.
+++    if (a <= std::numeric_limits<double>::max() - b) {
+++      next_b = (a + b) - next_a;
+++    }
+++    if (!std::isfinite(next_a) || !std::isfinite(next_b) || next_a <= 0 || next_b <= 0) {
+++      return std::nullopt;
+++    }
+++    auto resized = *this;
+++    auto& changed = resized.nodes_[static_cast<size_t>(node - nodes().begin())];
+++    changed.weights[first] = next_a;
+++    changed.weights[before_child] = next_b;
+++    return resized;
+++  }
+++
+++  // Prune one leaf for a native close/detach. Unary branches collapse to the
+++  // surviving child. Fewer than two leaves means the native split must dissolve.
+++  std::optional<FlareNestedLayout> Removing(Key removed) const {
+++    auto filtered = nodes_;
+++    const auto missing = kMaxNodes;
+++    auto prune = [&](auto&& self, size_t index) -> size_t {
+++      auto& node = filtered[index];
+++      if (!node.child_count) {
+++        return node.key == removed ? missing : index;
+++      }
+++      size_t kept = 0;
+++      for (size_t i = 0; i < node.child_count; ++i) {
+++        const size_t child = self(self, node.children[i]);
+++        if (child != missing) {
+++          node.children[kept] = child;
+++          node.weights[kept++] = node.weights[i];
+++        }
+++      }
+++      node.child_count = kept;
+++      return !kept ? missing : kept == 1 ? node.children[0] : index;
+++    };
+++    const size_t root = prune(prune, 0);
+++    if (root == missing || !filtered[root].child_count) {
+++      return std::nullopt;
+++    }
+++    std::array<Node, kMaxNodes> compact{};
+++    std::array<Key, kMaxLeaves> keys{};
+++    size_t node_count = 0, leaf_count = 0;
+++    auto copy = [&](auto&& self, size_t source) -> size_t {
+++      const size_t dest = node_count++;
+++      compact[dest] = filtered[source];
+++      auto& node = compact[dest];
+++      if (!node.child_count) {
+++        keys[leaf_count++] = node.key;
+++      }
+++      for (size_t i = 0; i < node.child_count; ++i) {
+++        node.children[i] = self(self, node.children[i]);
+++      }
+++      return dest;
+++    };
+++    copy(copy, root);
+++    return Create(std::span(compact).first(node_count),
+++                  std::span(keys).first(leaf_count));
++   }
++
++   bool operator==(const FlareNestedLayout&) const = default;
++@@ -168,13 +294,19 @@
++     }
++     double cumulative = 0;
++     int previous = 0;
+++    std::array<int, kMaxLeaves> ends{};
++     for (size_t child = 0; child < node.child_count; ++child) {
++       cumulative += node.weights[child] / scale;
++-      const int end = child + 1 == node.child_count
++-                          ? usable
++-                          : std::clamp(static_cast<int>(
++-                                           std::floor(usable * (cumulative / total))),
++-                                       previous, usable);
+++      ends[child] = child + 1 == node.child_count
+++                        ? usable
+++                        : std::clamp(static_cast<int>(
+++                                         std::floor(usable * (cumulative / total))),
+++                                     previous, usable);
+++      previous = ends[child];
+++    }
+++    previous = 0;
+++    for (size_t child = 0; child < node.child_count; ++child) {
+++      const int end = ends[child];
++       Rect bounds = rect;
++       const int offset = previous + local_gap * static_cast<int>(child);
++       if (horizontal) {
++@@ -195,7 +327,8 @@
++           divider.height = local_gap;
++         }
++         result.dividers[result.divider_count++] =
++-            {node.key, child + 1, node.axis, divider};
+++            {node.key, child + 1, node.axis, divider, end - previous,
+++             ends[child + 1] - end};
++       }
++       previous = end;
++     }
++diff --git components/split_tabs/split_tab_visual_data.h components/split_tabs/split_tab_visual_data.h
++--- components/split_tabs/split_tab_visual_data.h
+++++ components/split_tabs/split_tab_visual_data.h
++@@ -4,6 +4,8 @@
++
++ #ifndef COMPONENTS_SPLIT_TABS_SPLIT_TAB_VISUAL_DATA_H_
++ #define COMPONENTS_SPLIT_TABS_SPLIT_TAB_VISUAL_DATA_H_
+++
+++#include "components/split_tabs/flare_nested_layout.h"
++
++ namespace split_tabs {
++
++@@ -45,11 +47,42 @@
++
++   double split_ratio() const { return split_ratio_; }
++
+++  // Runtime-only tree + stable live TabHandle bindings, in tree leaf order.
+++  // The saved Flare document remains the restore authority.
+++  const std::optional<FlareNestedLayout>& flare_layout() const { return flare_layout_; }
+++  std::span<const int32_t> flare_leaf_handles() const {
+++    return std::span(flare_leaf_handles_).first(
+++        flare_layout_ ? flare_layout_->leaves().size() : 0);
+++  }
+++  bool SetFlareLayout(const FlareNestedLayout& layout,
+++                    std::span<const int32_t> handles) {
+++    if (handles.size() != layout.leaves().size()) {
+++      return false;
+++    }
+++    for (size_t i = 0; i < handles.size(); ++i) {
+++      if (handles[i] <= 0 ||
+++          std::find(handles.begin(), handles.begin() + i, handles[i]) !=
+++              handles.begin() + i) {
+++        return false;
+++      }
+++    }
+++    // Snapshot input before mutation: callers may pass our own binding span.
+++    std::array<int32_t, FlareNestedLayout::kMaxLeaves> next_handles{};
+++    std::copy(handles.begin(), handles.end(), next_handles.begin());
+++    flare_layout_ = layout;
+++    split_layout_ = layout.nodes()[0].axis == FlareNestedLayout::Axis::kHorizontal
+++                        ? SplitTabLayout::kSideBySide : SplitTabLayout::kStacked;
+++    flare_leaf_handles_ = next_handles;
+++    return true;
+++  }
+++
++   // Checks whether two instances are visually equivalent.
++   friend bool operator==(const SplitTabVisualData&,
++                          const SplitTabVisualData&) = default;
++
++  private:
+++  std::optional<FlareNestedLayout> flare_layout_;
+++  std::array<int32_t, FlareNestedLayout::kMaxLeaves> flare_leaf_handles_{};
++   SplitTabLayout split_layout_;
++   // ratio of the first split tab's width to the available width.
++   double split_ratio_ = 0.5;
++diff --git components/tabs/impl/tab_collection.cc components/tabs/impl/tab_collection.cc
++--- components/tabs/impl/tab_collection.cc
+++++ components/tabs/impl/tab_collection.cc
++@@ -517,6 +517,30 @@
++   }
++ }
++
+++TabCollection::ScopedNotificationBatch::ScopedNotificationBatch(
+++    const std::vector<TabCollection*>& affected) {
+++  for (auto* collection : affected) {
+++    for (; collection; collection = collection->GetParentCollection()) {
+++      bool seen = false;
+++      for (const auto& entry : collections_) {
+++        if (entry.first == collection) { seen = true; break; }
+++      }
+++      if (seen) continue;
+++      collections_.emplace_back(collection, collection->notify_immediately_);
+++      collection->notify_immediately_ = false;
+++    }
+++  }
+++}
+++
+++TabCollection::ScopedNotificationBatch::~ScopedNotificationBatch() {
+++  // Restore every mode before invoking observers. Existing deferred roots
+++  // remain deferred for their owning model's transaction completion.
+++  for (const auto& [collection, immediate] : collections_)
+++    collection->notify_immediately_ = immediate;
+++  for (const auto& [collection, immediate] : collections_)
+++    if (immediate) collection->DispatchPendingNotifications();
+++}
+++
++ void TabCollection::DispatchPendingNotifications() {
++   for (auto& notification : pending_notifications_) {
++     std::move(notification).Run();
++diff --git components/tabs/impl/tab_strip_collection.cc components/tabs/impl/tab_strip_collection.cc
++--- components/tabs/impl/tab_strip_collection.cc
+++++ components/tabs/impl/tab_strip_collection.cc
++@@ -449,6 +449,24 @@
++     MoveTabImpl(tab, tab_move_details);
++     insertion_index += 1;
++   }
+++}
+++
+++std::unique_ptr<TabCollection> TabStripCollection::TransferFlareSplitTab(
+++    base::PassKey<TabStripModel>, TabInterface* incoming,
+++    split_tabs::SplitTabId target, bool dissolve_source) {
+++  auto* source = GetSplitTabCollection(*incoming->GetSplit());
+++  auto* destination = GetSplitTabCollection(target);
+++  CHECK(source && destination && source != destination);
+++  TabCollection::Position position{destination->GetHandle(),
+++                                   destination->TabCountRecursive()};
+++  MoveTabImpl(incoming, position);
+++  if (!dissolve_source) return nullptr;
+++  CHECK_EQ(source->TabCountRecursive(), 1u);
+++  auto* parent = source->GetParentCollection();
+++  TabCollection::Position unsplit_position{
+++      parent->GetHandle(), parent->GetIndexOfCollection(source).value()};
+++  MoveTabImpl(source->GetTabAtIndexRecursive(0), unsplit_position);
+++  return RemoveTabCollectionImpl(source);
++ }
++
++ void TabStripCollection::ReverseSplit(split_tabs::SplitTabId split_id) {
++diff --git components/tabs/public/tab_collection.h components/tabs/public/tab_collection.h
++--- components/tabs/public/tab_collection.h
+++++ components/tabs/public/tab_collection.h
++@@ -318,6 +318,18 @@
++                           const Position& dst_position,
++                           TabCollection* stop_notification_root);
++
+++  // Defers affected collections and their ancestors until all final state is
+++  // installed. Collections must outlive the batch, including removed ones.
+++  class ScopedNotificationBatch {
+++   public:
+++    explicit ScopedNotificationBatch(const std::vector<TabCollection*>& affected);
+++    ~ScopedNotificationBatch();
+++    ScopedNotificationBatch(const ScopedNotificationBatch&) = delete;
+++    ScopedNotificationBatch& operator=(const ScopedNotificationBatch&) = delete;
+++   private:
+++    std::vector<std::pair<TabCollection*, bool>> collections_;
+++  };
+++
++   void DispatchPendingNotifications();
++
++  protected:
++diff --git components/tabs/public/tab_strip_collection.h components/tabs/public/tab_strip_collection.h
++--- components/tabs/public/tab_strip_collection.h
+++++ components/tabs/public/tab_strip_collection.h
++@@ -115,6 +115,11 @@
++   void CreateSplit(split_tabs::SplitTabId split_id,
++                    const std::vector<TabInterface*>& tabs,
++                    split_tabs::SplitTabVisualData visual_data);
+++  // Model-prevalidated same-strip transfer. Caller batches all affected
+++  // collection notifications and retains a returned dissolved collection.
+++  std::unique_ptr<TabCollection> TransferFlareSplitTab(
+++      base::PassKey<TabStripModel>, TabInterface* incoming,
+++      split_tabs::SplitTabId target, bool dissolve_source);
++   void ReverseSplit(split_tabs::SplitTabId split_id);
++   void Unsplit(split_tabs::SplitTabId split_id);
++   std::set<split_tabs::SplitTabId> ListSplits() const;
+diff --git a/libcef/browser/chrome/flare_nested_split_actions.cc b/libcef/browser/chrome/flare_nested_split_actions.cc
+new file mode 100644
+--- /dev/null
++++ b/libcef/browser/chrome/flare_nested_split_actions.cc
+@@ -0,0 +1,291 @@
++// Copyright 2026 Flare. BSD-style license in LICENSE.
++// Private UI-thread API; no navigation or WebContents ownership transfer.
++#include "cef/libcef/browser/chrome/flare_nested_split_api.h"
++#include "cef/libcef/browser/chrome/flare_nested_split_wire.h"
++
++#include <algorithm>
++#include <array>
++#include <optional>
++#include <limits>
++#include "base/i18n/rtl.h"
++#include <vector>
++
++#include "base/auto_reset.h"
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "components/tabs/public/split_tab_data.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++
++namespace {
++using Layout = split_tabs::FlareNestedLayout;
++static_assert(sizeof(FlareSplitNodeV2) == 80);
++enum Status {
++  kOk = 0, kWrongThread = 1, kUnsupported = 2, kInvalidArgument = 3,
++  kUnavailable = 4, kProfileMismatch = 5, kWindowMismatch = 6,
++  kAlreadySplit = 7, kPropertyMismatch = 8, kBusy = 9,
++  kPostconditionFailed = 10, kStaleGeneration = 11, kInvalidTree = 12,
++};
++bool in_progress = false;
++bool Enabled() {
++  return cef::FlareTabbedViews() &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch("flare-nested-split-prototype");
++}
++struct Member {
++  int32_t id = 0;
++  Layout::Key key = 0;
++  CefRefPtr<CefBrowserHostBase> host;
++  base::WeakPtr<content::WebContents> contents;
++  int32_t handle = 0;
++};
++struct Owner {
++  base::WeakPtr<BrowserWindowInterface> window;
++  raw_ptr<TabStripModel> model = nullptr;
++};
++Status Resolve(int32_t id, Member& member, Owner& owner) {
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(id);
++  if (!host || !host->IsValid()) return kUnavailable;
++  auto* contents = host->GetWebContents();
++  if (!contents || contents->IsBeingDestroyed()) return kUnavailable;
++  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
++  auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
++  if (!window || !window->IsNormalBrowser()) return kUnavailable;
++  auto* model = window->GetTabStripModel();
++  if (!model || model->closing_all() || model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
++    return kUnavailable;
++  if (owner.window) {
++    if (owner.window->GetProfile() != window->GetProfile()) return kProfileMismatch;
++    if (owner.window.get() != window) return kWindowMismatch;
++  } else {
++    owner.window = window->GetWeakPtr();
++    owner.model = model;
++  }
++  member.id = id;
++  member.host = host;
++  member.contents = contents->GetWeakPtr();
++  member.handle = tab->GetHandle().raw_value();
++  return kOk;
++}
++bool Refresh(const std::vector<Member>& members, const Owner& owner) {
++  if (!owner.window || owner.window->GetTabStripModel() != owner.model) return false;
++  Owner refreshed_owner;
++  for (const auto& original : members) {
++    Member refreshed;
++    if (!original.contents || Resolve(original.id, refreshed, refreshed_owner) != kOk ||
++        refreshed.contents.get() != original.contents.get() ||
++        refreshed.handle != original.handle || refreshed_owner.window.get() != owner.window.get())
++      return false;
++  }
++  return true;
++}
++bool Matches(TabStripModel* model, split_tabs::SplitTabId id,
++             const split_tabs::SplitTabVisualData& visuals,
++             const std::vector<Member>& members) {
++  if (!model->ContainsSplit(id)) return false;
++  const auto* data = model->GetSplitData(id);
++  if (*data->visual_data() != visuals || data->ListTabs().size() != members.size()) return false;
++  for (const auto& member : members) {
++    const auto* tab = tabs::TabInterface::MaybeGetFromContents(member.contents.get());
++    if (!tab || tab->GetSplit() != id) return false;
++  }
++  return true;
++}
++}  // namespace
++
++extern "C" CEF_EXPORT int32_t flare_split_layout_version() {
++  CEF_REQUIRE_UIT_RETURN(0);
++  return Enabled() ? 2 : 0;
++}
++
++extern "C" CEF_EXPORT int32_t flare_split_apply_layout_v2(
++    int32_t active_id, uint64_t expected_generation, const FlareSplitNodeV2* input,
++    uint32_t count, uint64_t* resulting_generation) {
++  CEF_REQUIRE_UIT_RETURN(kWrongThread);
++  if (!Enabled()) return kUnsupported;
++  if (!resulting_generation) return kInvalidArgument;
++  if (in_progress) return kBusy;
++  base::AutoReset<bool> guard(&in_progress, true);
++  std::vector<uint32_t> leaf_indices;
++  const auto layout = flare_split::Decode(input, count, leaf_indices);
++  if (!layout) return kInvalidTree;
++  Owner owner;
++  std::vector<Member> members;
++  std::vector<int32_t> handles;
++  std::optional<size_t> active;
++  for (size_t i = 0; i < leaf_indices.size(); ++i) {
++    Member member;
++    const auto& wire = input[leaf_indices[i]];
++    if (auto status = Resolve(wire.browser_id, member, owner); status != kOk) return status;
++    member.key = wire.key;
++    for (const auto& other : members) {
++      if (other.contents.get() == member.contents.get()) return kInvalidTree;
++    }
++    if (member.id == active_id) active = i;
++    handles.push_back(member.handle);
++    members.push_back(std::move(member));
++  }
++  if (!active) return kInvalidArgument;
++  auto* model = owner.model.get();
++  if (!model->flare_split_can_mutate()) return kBusy;
++  if (model->flare_split_generation() != expected_generation) return kStaleGeneration;
++  auto* active_tab = tabs::TabInterface::GetFromContents(members[*active].contents.get());
++  const auto prior_split = active_tab->GetSplit();
++  bool foreign_split = false;
++  for (const auto& member : members) {
++    auto* tab = tabs::TabInterface::GetFromContents(member.contents.get());
++    if (tab->IsPinned() != active_tab->IsPinned() || tab->GetGroup() != active_tab->GetGroup())
++      return kPropertyMismatch;
++    foreign_split |= tab->GetSplit() && tab->GetSplit() != prior_split;
++  }
++  split_tabs::SplitTabVisualData visuals;
++  if (!visuals.SetFlareLayout(*layout, handles)) return kInvalidTree;
++  std::optional<split_tabs::SplitTabId> joined;
++  const bool same_membership = prior_split &&
++      model->GetSplitData(*prior_split)->ListTabs().size() == members.size() &&
++      std::ranges::all_of(members, [prior_split](const auto& member) {
++        return tabs::TabInterface::GetFromContents(member.contents.get())->GetSplit() == prior_split;
++      });
++  if (foreign_split) {
++    if (!prior_split) return kAlreadySplit;
++    if (!model->RelocateIntoFlareNestedSplit(*prior_split, visuals,
++            members[*active].handle, expected_generation)) return kInvalidTree;
++    joined = prior_split;
++  } else if (same_membership) {
++    if (!model->UpdateFlareNestedSplit(*prior_split, visuals)) return kInvalidTree;
++    joined = prior_split;
++  } else {
++    if (prior_split) {
++      model->RemoveSplit(*prior_split);
++      if (!Refresh(members, owner)) return kPostconditionFailed;
++    }
++    std::vector<int> indices{model->GetIndexOfWebContents(members[*active].contents.get())};
++    for (size_t i = 0; i < members.size(); ++i) {
++      if (i != *active) indices.push_back(model->GetIndexOfWebContents(members[i].contents.get()));
++    }
++    joined = model->AddToFlareNestedSplit(indices, visuals);
++    if (!joined) return kPostconditionFailed;
++  }
++  if (!Refresh(members, owner) || !Matches(model, *joined, visuals, members)) return kPostconditionFailed;
++  if (!foreign_split)
++    model->ActivateTabAt(model->GetIndexOfWebContents(members[*active].contents.get()));
++  if (!Refresh(members, owner) || !Matches(model, *joined, visuals, members) ||
++      model->GetActiveWebContents() != members[*active].contents.get()) return kPostconditionFailed;
++  *resulting_generation = model->flare_split_generation();
++  return kOk;
++}
++
++extern "C" CEF_EXPORT int32_t flare_split_inspect_layout_v2(
++    int32_t id, FlareSplitNodeV2* output, uint32_t capacity, uint32_t* node_count,
++    int32_t* active_id, uint64_t* generation) {
++  CEF_REQUIRE_UIT_RETURN(kWrongThread);
++  if (!Enabled()) return kUnsupported;
++  if (!output || capacity < Layout::kMaxNodes || !node_count || !active_id || !generation)
++    return kInvalidArgument;
++  Owner owner;
++  Member member;
++  if (auto status = Resolve(id, member, owner); status != kOk) return status;
++  auto* tab = tabs::TabInterface::GetFromContents(member.contents.get());
++  uint32_t count = 0;
++  std::array<FlareSplitNodeV2, Layout::kMaxNodes> wire{};
++  auto active = CefBrowserHostBase::GetBrowserForContents(owner.model->GetActiveWebContents());
++  if (!active) return kUnavailable;
++  const auto resolved_active_id = active->GetIdentifier();
++  if (tab->GetSplit()) {
++    auto* data = owner.model->GetSplitData(*tab->GetSplit());
++    const auto* visuals = data->visual_data();
++    if (!visuals->flare_layout()) {
++      const auto members = data->ListTabs();
++      if (members.size() != 2) return kUnavailable;
++      const bool vertical = visuals->split_layout() == split_tabs::SplitTabLayout::kStacked;
++      const bool reverse = !vertical && base::i18n::IsRTL();
++      auto& branch = wire[0];
++      branch.size = sizeof(branch); branch.version = 2;
++      branch.key = std::numeric_limits<uint64_t>::max();
++      branch.axis = vertical ? 1 : 0; branch.child_count = 2;
++      branch.children[0] = 1; branch.children[1] = 2;
++      branch.weights[0] = reverse ? 1.0 - visuals->split_ratio() : visuals->split_ratio();
++      branch.weights[1] = 1.0 - branch.weights[0];
++      for (size_t i = 0; i < 2; ++i) {
++        auto* pane = members[reverse ? 1 - i : i];
++        auto host = CefBrowserHostBase::GetBrowserForContents(pane->GetContents());
++        if (!host || !host->IsValid() || pane->GetHandle().raw_value() <= 0) return kUnavailable;
++        auto& leaf = wire[i + 1];
++        leaf.size = sizeof(leaf); leaf.version = 2;
++        leaf.key = pane->GetHandle().raw_value(); leaf.browser_id = host->GetIdentifier();
++      }
++      count = 3;
++    } else {
++    const auto& layout = *visuals->flare_layout();
++    const auto members = data->ListTabs();
++    for (const auto& node : layout.nodes()) {
++      auto& out = wire[count++];
++      out.size = sizeof(out); out.version = 2; out.key = node.key;
++      out.axis = node.axis == Layout::Axis::kVertical ? 1 : 0;
++      out.child_count = node.child_count;
++      for (size_t j = 0; j < node.child_count; ++j) {
++        out.children[j] = node.children[j]; out.weights[j] = node.weights[j];
++      }
++      if (!node.child_count) {
++        const size_t index = std::ranges::find(layout.leaves(), node.key) - layout.leaves().begin();
++        const int32_t handle = visuals->flare_leaf_handles()[index];
++        const auto found = std::ranges::find_if(members, [handle](auto* t) {
++          return t->GetHandle().raw_value() == handle;
++        });
++        if (found == members.end()) return kUnavailable;
++        auto host = CefBrowserHostBase::GetBrowserForContents((*found)->GetContents());
++        if (!host || !host->IsValid()) return kUnavailable;
++        out.browser_id = host->GetIdentifier();
++      }
++    }
++  }
++  }
++  std::copy_n(wire.begin(), count, output);
++  *node_count = count; *active_id = resolved_active_id;
++  *generation = owner.model->flare_split_generation();
++  return kOk;
++}
++
++extern "C" CEF_EXPORT int32_t flare_split_clear_layout_v2(
++    int32_t id, uint64_t expected_generation, uint64_t* resulting_generation) {
++  CEF_REQUIRE_UIT_RETURN(kWrongThread);
++  if (!Enabled()) return kUnsupported;
++  if (!resulting_generation) return kInvalidArgument;
++  if (in_progress) return kBusy;
++  base::AutoReset<bool> guard(&in_progress, true);
++  Owner owner;
++  Member member;
++  if (auto status = Resolve(id, member, owner); status != kOk) return status;
++  if (!owner.model->flare_split_can_mutate()) return kBusy;
++  if (owner.model->flare_split_generation() != expected_generation) return kStaleGeneration;
++  const auto split = tabs::TabInterface::GetFromContents(member.contents.get())->GetSplit();
++  if (split) {
++    owner.model->RemoveSplit(*split);
++    if (!Refresh({member}, owner) ||
++        tabs::TabInterface::GetFromContents(member.contents.get())->IsSplit())
++      return kPostconditionFailed;
++  }
++  *resulting_generation = owner.model->flare_split_generation();
++  return kOk;
++}
++
++extern "C" CEF_EXPORT int32_t flare_split_observe_resize_v2(
++    int32_t browser_id, uint64_t owner, FlareSplitResizeCallbackV2Fn callback) {
++  if (!CEF_CURRENTLY_ON_UIT()) return kWrongThread;
++  if (!Enabled()) return kUnsupported;
++  if (!owner) return kInvalidArgument;
++  Member member;
++  Owner window;
++  if (auto status = Resolve(browser_id, member, window); status != kOk) return status;
++  auto* view = BrowserView::GetBrowserViewForBrowser(window.window.get());
++  if (!view) return kUnavailable;
++  base::RepeatingClosure notify;
++  if (callback) notify = base::BindRepeating(callback, owner);
++  return view->SetFlareNestedResizeObserver(owner, std::move(notify)) ? kOk : kBusy;
++}
+diff --git a/libcef/browser/chrome/flare_nested_split_api.h b/libcef/browser/chrome/flare_nested_split_api.h
+new file mode 100644
+--- /dev/null
++++ b/libcef/browser/chrome/flare_nested_split_api.h
+@@ -0,0 +1,50 @@
++#ifndef FLARE_NESTED_SPLIT_ABI_H_
++#define FLARE_NESTED_SPLIT_ABI_H_
++
++#include <stdint.h>
++
++// Private optional CEF ABI. UI thread only, outside tab-model notifications.
++// Node zero is the root. A leaf has child_count=0 and browser_id>0. A branch
++// has browser_id=0, axis 0 (physical horizontal) or 1 (physical vertical),
++// 2..4 children and finite positive weights. Keys are nonzero, unique runtime
++// projections of saved UUIDs, never persisted CEF IDs or Chromium handles.
++// Unused slots and reserved fields must be zero. sizeof is 80 on arm64/x86_64.
++typedef struct FlareSplitNodeV2 {
++  uint32_t size;
++  uint32_t version;
++  uint64_t key;
++  int32_t browser_id;
++  uint32_t axis;
++  uint32_t child_count;
++  uint32_t reserved;
++  uint32_t children[4];
++  double weights[4];
++} FlareSplitNodeV2;
++
++// Result codes 0..10 preserve v1. 11=stale generation, 12=invalid tree.
++// A postcondition failure (10) means native state may have changed: inspect
++// before issuing another action or saving the candidate document.
++// Version zero means unavailable. Version 2 requires the prototype switch.
++typedef int32_t (*FlareSplitLayoutVersionFn)(void);
++typedef int32_t (*FlareSplitApplyLayoutV2Fn)(
++    int32_t active_browser_id, uint64_t expected_generation,
++    const FlareSplitNodeV2* nodes, uint32_t node_count,
++    uint64_t* resulting_generation);
++
++// Inspection of an ordinary page returns node_count=0. A stock two-pane split
++// is projected with native handle keys and UINT64_MAX as its transient root key.
++// Supply capacity>=7. Output is committed only on success.
++typedef int32_t (*FlareSplitInspectLayoutV2Fn)(
++    int32_t browser_id, FlareSplitNodeV2* nodes, uint32_t capacity,
++    uint32_t* node_count, int32_t* active_browser_id, uint64_t* generation);
++typedef int32_t (*FlareSplitClearLayoutV2Fn)(
++    int32_t browser_id, uint64_t expected_generation,
++    uint64_t* resulting_generation);
++
++// UI-thread, window-owned notification after a committed divider edit. Null
++// callback clears only the matching nonzero owner. Callback memory is not borrowed.
++typedef void (*FlareSplitResizeCallbackV2Fn)(uint64_t owner);
++typedef int32_t (*FlareSplitObserveResizeV2Fn)(
++    int32_t browser_id, uint64_t owner, FlareSplitResizeCallbackV2Fn callback);
++
++#endif
+diff --git a/libcef/browser/chrome/flare_nested_split_wire.h b/libcef/browser/chrome/flare_nested_split_wire.h
+new file mode 100644
+--- /dev/null
++++ b/libcef/browser/chrome/flare_nested_split_wire.h
+@@ -0,0 +1,50 @@
++// Copyright 2026 Flare. BSD-style license in LICENSE.
++#ifndef CEF_LIBCEF_BROWSER_CHROME_FLARE_NESTED_SPLIT_WIRE_H_
++#define CEF_LIBCEF_BROWSER_CHROME_FLARE_NESTED_SPLIT_WIRE_H_
++#include "cef/libcef/browser/chrome/flare_nested_split_api.h"
++#include "components/split_tabs/flare_nested_layout.h"
++#include <vector>
++namespace flare_split {
++using Layout = split_tabs::FlareNestedLayout;
++inline std::optional<Layout> Decode(const FlareSplitNodeV2* input, uint32_t count,
++                            std::vector<uint32_t>& leaf_indices) {
++  if (!input || count < 3 || count > Layout::kMaxNodes) return std::nullopt;
++  std::array<Layout::Node, Layout::kMaxNodes> nodes{};
++  for (uint32_t i = 0; i < count; ++i) {
++    const auto& wire = input[i];
++    if (wire.size != sizeof(FlareSplitNodeV2) || wire.version != 2 || wire.reserved ||
++        wire.child_count > Layout::kMaxLeaves || wire.axis > 1 ||
++        (wire.child_count ? wire.browser_id != 0 : wire.browser_id <= 0))
++      return std::nullopt;
++    auto& node = nodes[i];
++    node.key = wire.key;
++    node.axis = wire.axis ? Layout::Axis::kVertical : Layout::Axis::kHorizontal;
++    node.child_count = wire.child_count;
++    for (size_t j = 0; j < Layout::kMaxLeaves; ++j) {
++      if (j >= wire.child_count && (wire.children[j] || wire.weights[j] != 0))
++        return std::nullopt;
++      node.children[j] = wire.children[j];
++      node.weights[j] = wire.weights[j];
++    }
++  }
++  std::array<bool, Layout::kMaxNodes> visited{};
++  std::vector<Layout::Key> keys;
++  auto visit = [&](auto&& self, size_t index, size_t depth) -> bool {
++    if (index >= count || depth >= Layout::kMaxLeaves || visited[index]) return false;
++    visited[index] = true;
++    const auto& node = nodes[index];
++    if (!node.child_count) {
++      if (keys.size() == Layout::kMaxLeaves) return false;
++      keys.push_back(node.key);
++      leaf_indices.push_back(index);
++    }
++    for (size_t i = 0; i < node.child_count; ++i) {
++      if (!self(self, node.children[i], depth + 1)) return false;
++    }
++    return true;
++  };
++  if (!visit(visit, 0, 0)) return std::nullopt;
++  return Layout::Create(std::span(nodes).first(count), keys);
++}
++}  // namespace flare_split
++#endif

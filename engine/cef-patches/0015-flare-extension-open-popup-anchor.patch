@@ -1,0 +1,147 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index 2a35769..f594f93 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -568,6 +568,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/flare_extension_actions.cc",
+     "libcef/browser/chrome/flare_extension_commands.cc",
+     "libcef/browser/chrome/flare_http_cache.cc",
++    "libcef/browser/chrome/flare_extension_popup.cc",
+     "libcef/browser/chrome/flare_webstore_install.cc",
+     "libcef/browser/chrome/flare_split_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+diff --git a/libcef/browser/chrome/flare_extension_popup.cc b/libcef/browser/chrome/flare_extension_popup.cc
+new file mode 100644
+index 0000000..f658909
+--- /dev/null
++++ b/libcef/browser/chrome/flare_extension_popup.cc
+@@ -0,0 +1,80 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++//
++// Flare (--flare-tabbed-views) hides Chrome's toolbar, so chrome.action.openPopup
++// failed with "Browser window has no toolbar." and could not know where to
++// place the popup. Flare registers the screen rectangle of its own extension
++// button for a window here; popups opened by the extension API then hang from
++// it (through ExtensionPopup::SetFlareAnchorRect, patch 0004). Exported from the
++// framework for Flare alone (not part of CEF's API); call on the UI thread.
++
++#include <cstdint>
++#include <map>
++
++#include "base/no_destructor.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/extensions/browser_window_util.h"
++#include "chrome/browser/ui/views/extensions/extension_popup.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/gfx/geometry/rect.h"
++
++namespace {
++
++// Keyed by the window's BrowserWindowInterface address; never dereferenced.
++std::map<uintptr_t, gfx::Rect>& Anchors() {
++  static base::NoDestructor<std::map<uintptr_t, gfx::Rect>> anchors;
++  return *anchors;
++}
++
++}  // namespace
++
++// Registers the screen rectangle (top-left origin, DIP, like
++// flare_extension_action_run) at which popups opened by chrome.action.openPopup
++// (and chrome.browserAction.openPopup) in the window of `browser_id` hang. The
++// rectangle stays until replaced or cleared, so update it when Flare's button
++// moves; width or height <= 0 clears it, after which openPopup fails with
++// Chrome's "no toolbar" error again. Returns 1 when the window was found.
++// Entries are keyed by window address, so clear one when its window closes.
++extern "C" CEF_EXPORT int flare_extension_popup_anchor_set(int browser_id,
++                                                         int x,
++                                                         int y,
++                                                         int width,
++                                                         int height) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  if (!cef::FlareTabbedViews()) {
++    return 0;
++  }
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents = host ? host->GetWebContents() : nullptr;
++  if (!contents) {
++    return 0;
++  }
++  BrowserWindowInterface* browser =
++      extensions::browser_window_util::GetBrowserForTabContents(*contents);
++  if (!browser) {
++    return 0;
++  }
++  const uintptr_t key = reinterpret_cast<uintptr_t>(browser);
++  if (width <= 0 || height <= 0) {
++    Anchors().erase(key);
++  } else {
++    Anchors()[key] = gfx::Rect(x, y, width, height);
++  }
++  return 1;
++}
++
++// Called by the extension API (Chromium patch flare_extension_open_popup).
++extern "C" bool flare_extension_api_popup_prepare(void* browser_window) {
++  if (!cef::FlareTabbedViews()) {
++    return false;
++  }
++  auto it = Anchors().find(reinterpret_cast<uintptr_t>(browser_window));
++  if (it == Anchors().end()) {
++    return false;
++  }
++  ExtensionPopup::SetFlareAnchorRect(it->second);
++  return true;
++}
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index d3eca77..9d33f27 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -949,4 +949,9 @@ patches = [
+     # Flare: no split-pane outline cut-out while the mini toolbar is hidden.
+     'name': 'flare_split_no_notch',
+   },
++  {
++    # Flare (--flare-tabbed-views): chrome.action.openPopup without Chrome's toolbar,
++    # placed at the anchor Flare registered (flare_extension_popup.cc).
++    'name': 'flare_extension_open_popup',
++  },
+ ]
+diff --git a/patch/patches/flare_extension_open_popup.patch b/patch/patches/flare_extension_open_popup.patch
+new file mode 100644
+index 0000000..ceb87c5
+--- /dev/null
++++ b/patch/patches/flare_extension_open_popup.patch
+@@ -0,0 +1,29 @@
++diff --git chrome/browser/extensions/api/extension_action/extension_action_api.cc chrome/browser/extensions/api/extension_action/extension_action_api.cc
++--- chrome/browser/extensions/api/extension_action/extension_action_api.cc
+++++ chrome/browser/extensions/api/extension_action/extension_action_api.cc
++@@ -60,6 +60,11 @@
++ using content::WebContents;
++ using extensions::browser_window_util::GetLastActiveBrowserWithProfile;
++ 
+++// Flare (libcef/browser/chrome/flare_extension_popup.cc): true when Flare's
+++// --flare-tabbed-views window `browser_window` has a registered popup anchor; the
+++// next popup is then placed there. Never true without the switch.
+++extern "C" bool flare_extension_api_popup_prepare(void* browser_window);
+++
++ namespace extensions {
++ 
++ namespace {
++@@ -145,9 +150,10 @@ bool OpenPopupInBrowser(BrowserWindowInterface& browser,
++   // exists, so the check below is sufficient.
++   // On other platforms, ExtensionsContainer is always constructed except for
++   // guest sessions, so we need more detailed checks.
++-  if (!WindowFeatureController::From(&browser)->SupportsWindowFeature(
++-          WindowFeatureController::WindowFeature::kFeatureToolbar) ||
++-      !BrowserWindow::FromBrowser(&browser)->IsToolbarVisible()) {
+++  if (!flare_extension_api_popup_prepare(&browser) &&
+++      (!WindowFeatureController::From(&browser)->SupportsWindowFeature(
+++           WindowFeatureController::WindowFeature::kFeatureToolbar) ||
+++       !BrowserWindow::FromBrowser(&browser)->IsToolbarVisible())) {
++     *error = "Browser window has no toolbar.";
++     return false;
++   }

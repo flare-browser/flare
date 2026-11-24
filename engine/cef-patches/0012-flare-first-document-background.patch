@@ -1,0 +1,52 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+index 5d8a51278..19a0fcd80 100644
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -941,4 +941,8 @@ patches = [
+     # Flare (--flare-tabbed-views): never show Chrome's split mini toolbar.
+     'name': 'flare_hide_split_mini_toolbar',
+   },
++  {
++    # Flare: keep the colour CEF sets on the first render widget host view.
++    'name': 'flare_first_document_background',
++  },
+ ]
+diff --git a/patch/patches/flare_first_document_background.patch b/patch/patches/flare_first_document_background.patch
+new file mode 100644
+index 000000000..5b7ebd1f2
+--- /dev/null
++++ b/patch/patches/flare_first_document_background.patch
+@@ -0,0 +1,33 @@
++diff --git chrome/browser/ui/views/frame/contents_web_view.cc chrome/browser/ui/views/frame/contents_web_view.cc
++--- chrome/browser/ui/views/frame/contents_web_view.cc
+++++ chrome/browser/ui/views/frame/contents_web_view.cc
++@@ -197,6 +197,7 @@ void ContentsWebView::DidGetUserInteraction(const blink::WebInputEvent& event) {
++ #endif
++ 
++ void ContentsWebView::UpdateBackgroundColor() {
+++  bool transparent_pip = false;
++ #if !BUILDFLAG(IS_CHROMEOS)
++   auto* browser_view = GetWidget() ? BrowserView::GetBrowserViewForNativeWindow(
++                                          GetWidget()->GetNativeWindow())
++@@ -205,6 +206,7 @@ void ContentsWebView::UpdateBackgroundColor() {
++       PictureInPictureWindowManager::IsTransparentDocumentPictureInPicture(
++           browser_view->GetDocumentPictureInPictureOptions())) {
++     background_visible_ = false;
+++    transparent_pip = true;
++     if (web_contents()) {
++       web_contents()->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
++     }
++@@ -227,6 +229,13 @@ void ContentsWebView::UpdateBackgroundColor() {
++   background_layer->SetColor(
++       SkColor4f::FromColor(background_visible_ ? color : SK_ColorTRANSPARENT));
++ 
+++  // Flare: a host that hides the background (CEF Views) owns the render widget
+++  // host view's colour; forcing transparent here would replace the colour CEF
+++  // set on the first view. Transparent PiP still needs the override.
+++  if (!background_visible_ && !transparent_pip) {
+++    return;
+++  }
+++
++   SafeInvoke(web_contents())
++       .Then(&content::WebContents::GetRenderWidgetHostView)
++       .Then(&content::RenderWidgetHostView::SetBackgroundColor,

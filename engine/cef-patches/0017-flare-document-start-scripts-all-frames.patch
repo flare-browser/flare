@@ -1,0 +1,194 @@
+diff --git a/BUILD.gn b/BUILD.gn
+index 6ae3a61..8b7c19e 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -571,6 +571,7 @@ source_set("libcef_static") {
+     "libcef/browser/chrome/flare_extension_popup.cc",
+     "libcef/browser/chrome/flare_minimum_font.cc",
+     "libcef/browser/chrome/flare_minimum_font.h",
++    "libcef/browser/chrome/flare_frame_scripts.cc",
+     "libcef/browser/chrome/flare_webstore_install.cc",
+     "libcef/browser/chrome/flare_split_actions.cc",
+     "libcef/browser/chrome/chrome_browser_host_impl.cc",
+diff --git a/libcef/browser/chrome/flare_frame_scripts.cc b/libcef/browser/chrome/flare_frame_scripts.cc
+new file mode 100644
+index 0000000..6761412
+--- /dev/null
++++ b/libcef/browser/chrome/flare_frame_scripts.cc
+@@ -0,0 +1,176 @@
++// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++//
++// Scripts for every frame of a page, including cross-site (out-of-process)
++// frames, without a DevTools auto-attach session (Target.setAutoAttach with
++// waitForDebuggerOnStart hung page loads when the client did not resume the
++// frames). The browser process sees every frame navigation of a WebContents,
++// whatever process the frame lives in, and runs the scripts in an isolated
++// world of the committed document with
++// RenderFrameHost::ExecuteJavaScriptInIsolatedWorld.
++//
++// This is NOT a document-start guarantee. The earliest browser-side point is
++// DidFinishNavigation, i.e. after the renderer committed the new document; the
++// document's parser may already have run inline scripts by the time the
++// request arrives (the request is sent on the frame's own pipe, right after
++// the commit acknowledgement). ReadyToCommitNavigation is earlier but its
++// frame still holds the initial empty document, which the commit replaces, so
++// a script sent then would be lost. Exported from the framework for Flare alone
++// (not part of CEF's API); call on the browser process UI thread.
++
++#include <map>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "base/no_destructor.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/supports_user_data.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "content/public/browser/navigation_handle.h"
++#include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/web_contents.h"
++#include "content/public/browser/web_contents_observer.h"
++#include "content/public/common/isolated_world_ids.h"
++#include "url/gurl.h"
++
++namespace {
++
++// Isolated worlds that browser-side injection may use are 1..ISOLATED_WORLD_ID_MAX
++// (content::ISOLATED_WORLD_ID_MAX). Chrome itself uses 2..5 (translate,
++// indigo, chrome-internal, AppleScript), so Flare gets 6..11: six named worlds.
++constexpr int kFirstWorld = 6;
++constexpr int kLastWorld = content::ISOLATED_WORLD_ID_MAX;
++
++const char kKey[] = "flare_frame_scripts";
++
++int WorldIdForName(const std::string& name) {
++  static base::NoDestructor<std::map<std::string, int>> storage;
++  auto& worlds = *storage;
++  auto it = worlds.find(name);
++  if (it != worlds.end()) {
++    return it->second;
++  }
++  const int next = kFirstWorld + static_cast<int>(worlds.size());
++  if (next > kLastWorld) {
++    return 0;
++  }
++  worlds.emplace(name, next);
++  return next;
++}
++
++class FrameScripts : public content::WebContentsObserver,
++                     public base::SupportsUserData::Data {
++ public:
++  explicit FrameScripts(content::WebContents* contents)
++      : content::WebContentsObserver(contents) {}
++
++  int Add(std::u16string script, int world) {
++    for (const Entry& entry : entries_) {
++      if (entry.world == world && entry.script == script) {
++        return entry.id;
++      }
++    }
++    entries_.push_back({next_id_, world, std::move(script)});
++    return next_id_++;
++  }
++
++  bool Remove(int id) {
++    for (auto it = entries_.begin(); it != entries_.end(); ++it) {
++      if (it->id == id) {
++        entries_.erase(it);
++        return true;
++      }
++    }
++    return false;
++  }
++
++  // content::WebContentsObserver:
++  void DidFinishNavigation(content::NavigationHandle* handle) override {
++    if (entries_.empty() || !handle->HasCommitted() ||
++        handle->IsSameDocument() || handle->IsErrorPage()) {
++      return;
++    }
++    const GURL& url = handle->GetURL();
++    if (!url.SchemeIsHTTPOrHTTPS() && !url.SchemeIsFile()) {
++      return;
++    }
++    content::RenderFrameHost* frame = handle->GetRenderFrameHost();
++    if (!frame || !frame->IsRenderFrameLive()) {
++      return;
++    }
++    for (const Entry& entry : entries_) {
++      frame->ExecuteJavaScriptInIsolatedWorld(
++          entry.script, content::RenderFrameHost::JavaScriptResultCallback(),
++          entry.world);
++    }
++  }
++
++ private:
++  struct Entry {
++    int id;
++    int world;
++    std::u16string script;
++  };
++
++  std::vector<Entry> entries_;
++  int next_id_ = 1;
++};
++
++FrameScripts* ScriptsFor(int browser_id, bool create) {
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents = host ? host->GetWebContents() : nullptr;
++  if (!contents) {
++    return nullptr;
++  }
++  auto* existing = static_cast<FrameScripts*>(contents->GetUserData(kKey));
++  if (existing || !create) {
++    return existing;
++  }
++  auto created = std::make_unique<FrameScripts>(contents);
++  FrameScripts* raw = created.get();
++  contents->SetUserData(kKey, std::move(created));
++  return raw;
++}
++
++}  // namespace
++
++// Runs `script` (UTF-8 JavaScript) in the isolated world named `world_name`
++// (null or empty = "flare") of every frame of the page of `browser_id` that
++// commits a cross-document navigation to an http, https or file URL from now
++// on: main frame, same-site and cross-site subframes. Isolated worlds see the
++// page's DOM but not its JavaScript globals; there are six named worlds per
++// process, a seventh name fails. The script is not run in frames that already
++// exist and not in error pages. It runs after the commit, not at document
++// start (see the file comment), once per committed document. Adding the same
++// script to the same world again returns the existing id. Returns an id > 0
++// to pass to flare_remove_document_start_script, or 0 for an unknown browser,
++// an empty script or no free world.
++extern "C" CEF_EXPORT int flare_add_document_start_script_for_all_frames(
++    int browser_id,
++    const char* script,
++    const char* world_name) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  if (!script || !*script) {
++    return 0;
++  }
++  const int world =
++      WorldIdForName(world_name && *world_name ? world_name : "flare");
++  if (!world) {
++    return 0;
++  }
++  FrameScripts* scripts = ScriptsFor(browser_id, /*create=*/true);
++  return scripts ? scripts->Add(base::UTF8ToUTF16(script), world) : 0;
++}
++
++// Stops running the script `id` returned for `browser_id` in later documents;
++// documents that already ran it keep its effects. Returns 1 when it existed.
++extern "C" CEF_EXPORT int flare_remove_document_start_script(int browser_id,
++                                                           int id) {
++  CEF_REQUIRE_UIT_RETURN(0);
++  FrameScripts* scripts = ScriptsFor(browser_id, /*create=*/false);
++  return scripts && scripts->Remove(id) ? 1 : 0;
++}

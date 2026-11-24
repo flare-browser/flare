@@ -1,0 +1,12 @@
+/build/
+/dist/
+/DerivedData/
+/local-data/
+/docs/internal/
+*.log
+*.bin
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+.DS_Store
+._*
