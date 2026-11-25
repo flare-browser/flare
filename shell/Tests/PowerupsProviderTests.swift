@@ -9,7 +9,7 @@ func runPowerupsProviderTests() {
     check(AssistantProvider.detect("https://api.groq.com/openai/v1") == .groq && AssistantProvider.detect("https://api.openai.com/v1/") == .openai
           && AssistantProvider.detect("https://openrouter.ai/api/v1") == .openrouter, "powerups provider: preset base URLs select their provider")
     check(AssistantProvider.detect("https://llm.example.com/v1") == .custom, "powerups provider: another https URL is Custom")
-    check(AssistantProvider.groq.defaultModel == "llama-3.3-70b-versatile" && AssistantProvider.openai.defaultModel == "gpt-4o-mini"
+    check(AssistantProvider.groq.defaultModel == "openai/gpt-oss-20b" && AssistantProvider.openai.defaultModel == "gpt-4o-mini"
           && AssistantProvider.openrouter.defaultModel == "meta-llama/llama-3.3-70b-instruct:free", "powerups provider: default models per provider")
 
     // Validation: loopback http for Local, https only for remote.

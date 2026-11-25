@@ -161,7 +161,7 @@ enum AssistantProvider: String, CaseIterable, Identifiable {
     var defaultModel: String {
         switch self {
         case .local: return AssistantDefaults.model
-        case .groq: return "llama-3.3-70b-versatile"
+        case .groq: return "openai/gpt-oss-20b"
         case .openai: return "gpt-4o-mini"
         case .openrouter: return "meta-llama/llama-3.3-70b-instruct:free"
         case .custom: return ""
