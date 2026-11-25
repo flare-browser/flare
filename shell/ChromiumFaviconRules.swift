@@ -4,7 +4,7 @@ import Foundation
 
 /// The pure parts of Chromium site icons: turning the bare addresses `OnFaviconURLChange` reports into ranked links,
 /// the bounded in-memory table, the rules for when a new declaration supersedes an older one, the plate an icon needs to
-/// stay legible, the 2x downsample, and the `data:` form the Flare start page embeds.
+/// stay legible, the 2x downsample, and the `data:` form a page can embed.
 ///
 /// Chromium reports only addresses: the `rel`, `sizes` and `type` the page declared are lost at that boundary, so the
 /// shared rules (`FaviconRules.candidates`) used to see every address as an unsized plain icon and ranked by page order

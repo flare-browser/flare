@@ -110,7 +110,7 @@ private func flareSettingsKitTests() {
     ChromiumNewTabChoice.webPage.apply(to: &settings)
     check(settings.homepage == "https://example.com/", "choosing a web page alone keeps the stored address")
     ChromiumNewTabChoice.startPage.apply(to: &settings)
-    check(settings.homepage == nil && ChromiumNewTabChoice.current(settings) == .startPage, "Flare start page drops the address")
+    check(settings.homepage == nil && ChromiumNewTabChoice.current(settings) == .startPage, "Blank tab drops the address")
     check(Set(ChromiumNewTabChoice.allCases.map(\.title)).count == 2 && !ChromiumNewTabChoice.allCases.map(\.title).contains("Blank page"), "new-tab choices have distinct titles")
 
     // Tabs sit in the transparent title bar beside the traffic lights.

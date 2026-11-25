@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Flare's own new tab page for regular profiles, replacing `chrome://new-tab-page/` when the new-tab setting is "Flare start page".
+/// The blank new tab for regular profiles: the Space colour and nothing else, replacing `chrome://new-tab-page/` when the new-tab setting is "Blank tab".
 /// One self-contained `data:` page: no network, no web fonts, nothing loaded. A warm hand-drawn wallpaper (painted gradients,
 /// doodle strokes and paper grain, all inline SVG/CSS), a search box that submits to the person's default search engine, their
 /// favourites, a clock, and a few handwritten margin notes in macOS's built-in handwriting fonts.

@@ -250,14 +250,14 @@ struct ChromiumSettingsAction: View {
 
 // MARK: General
 
-/// What a new tab shows: Flare's start page or a web address. Pure over AppSettings. Chromium's own landing page is never an
-/// option; an older stored "blank page" choice (`showStartPageContent: false`) is no longer read, so it reads as the start page.
+/// What a new tab shows: a blank tab in the Space colour, or a web address. Pure over AppSettings. Chromium's own landing page is never an
+/// option; an older stored "blank page" choice (`showStartPageContent: false`) is no longer read, so it reads as a blank tab.
 enum ChromiumNewTabChoice: String, CaseIterable {
     case startPage, webPage
 
     var title: String {
         switch self {
-        case .startPage: return "Flare start page"
+        case .startPage: return "Blank tab"
         case .webPage: return "A web page"
         }
     }

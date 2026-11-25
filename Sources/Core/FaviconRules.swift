@@ -13,7 +13,7 @@ enum FaviconStyle: Equatable {
     case local
     /// A tab with no address.
     case blank
-    /// A blank New Tab (Flare start page or a Chromium landing page): the Flare mark, never a letter or a globe.
+    /// A blank New Tab (the blank tab or a Chromium landing page): the Flare mark, never a letter or a globe.
     case startPage
 
     static func resolve(hasImage: Bool, host: String?, blankTab: Bool = false) -> FaviconStyle {

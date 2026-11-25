@@ -2093,7 +2093,7 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
         NSDictionary* added = [self layout:@"createTab" fields:fields];
         if (![added[@"ok"] boolValue]) { startupPlaceholders.insert(identifier); return; }
         record = added[@"id"];
-        // A blank new tab with the "Flare start page" setting loads Flare's own page (NULL for blank and web-page settings).
+        // A blank new tab with the "Blank tab" setting loads Flare's own page (NULL for blank and web-page settings).
         if (!IsWebAddress(address) && IsNewTabAddress(address) && layoutConnection) {
           if (char* start = FlareLayoutStartPageAddress(layoutConnection)) { url = @(start); FlareLayoutFreeString(start); }
         }

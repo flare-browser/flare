@@ -69,8 +69,8 @@ func runStartPageTests() {
           "the address bar shows the placeholder, never the data: URL")
     check(!ChromiumAddressDisplay.isNewPage(FlareIncognitoStartPage.url), "the Incognito page is left as it was")
 
-    // Setting: only "Flare start page" builds the page.
-    check(P.isStartPageAddress(P.newTabAddress(settings: startPage(), favorites: [], theme: nil, systemScheme: .dark)), "Flare start page builds the page")
+    // Setting: only "Blank tab" builds the page.
+    check(P.isStartPageAddress(P.newTabAddress(settings: startPage(), favorites: [], theme: nil, systemScheme: .dark)), "Blank tab builds the page")
     var web = startPage(); web.homepage = "https://example.com/"
     check(P.isStartPageAddress(P.newTabAddress(settings: web, favorites: [], theme: nil, systemScheme: .light)), "a blank tab is the start page whatever the setting")
     let stored = try? JSONDecoder().decode(AppSettings.self, from: Data(#"{"showStartPageContent":false}"#.utf8))
