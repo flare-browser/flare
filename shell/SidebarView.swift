@@ -1101,18 +1101,26 @@ struct ChromiumBarHover: ViewModifier {
 }
 
 /// Indeterminate progress line along the bottom edge of the page bar while the page loads (Chromium reports no fraction to the sidebar).
+/// The sweep is drawn from a timeline that lives and dies with this view. An endlessly repeating animation started with `withAnimation`
+/// outlived the line once loading ended and kept the hosting view re-rendering every frame while the window sat idle.
 struct ChromiumLoadingLine: View {
     /// The shown Space's accent (`ChromiumSidebarModel.spaceAccent`); the system accent where no Space owns the bar (the top strip).
     var accent: Color = .accentColor
-    @StateObject private var phase = Flag()
     @Environment(\.accessibilityReduceMotion) private var reduced
+    /// Ease-in-out position (0...1) of a one-second sweep at `time`.
+    static func sweep(at time: TimeInterval) -> Double {
+        let t = time - time.rounded(.down)
+        return t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+    }
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width * 0.28
-            Capsule().fill(accent.opacity(0.9)).frame(width:width,height:2)
-                .offset(x:reduced ? (geometry.size.width - width) / 2 : (phase.on ? geometry.size.width : -width))
-                .opacity(reduced ? 0.6 : 1)
-                .onAppear { if !reduced { withAnimation(.easeInOut(duration:1.0).repeatForever(autoreverses:false)) { phase.on = true } } }
+            TimelineView(.animation(minimumInterval: nil, paused: reduced)) { context in
+                let progress = Self.sweep(at: context.date.timeIntervalSinceReferenceDate)
+                Capsule().fill(accent.opacity(0.9)).frame(width:width,height:2)
+                    .offset(x:reduced ? (geometry.size.width - width) / 2 : -width + (geometry.size.width + width) * progress)
+                    .opacity(reduced ? 0.6 : 1)
+            }
         }.frame(height:2).clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
