@@ -195,6 +195,44 @@ struct ChromiumSettingsPicker<Value: Hashable, Options: View>: View {
     }
 }
 
+/// A button showing the chosen font that opens a searchable list: SF Pro (default) first, then every installed family, each in its own face.
+struct ChromiumFontPicker: View {
+    @Binding var family: String
+    @StateObject private var open = Flag()
+    @StateObject private var search = ChromiumFontSearch()
+    private static let families = NSFontManager.shared.availableFontFamilies.sorted()
+    var body: some View {
+        Button { open.on = true } label: {
+            HStack(spacing: 4) { Text(family.isEmpty ? "SF Pro" : family).lineLimit(1); Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)) }
+        }
+        .buttonStyle(PanelActionStyle(kind: .secondary)).frame(maxWidth: 180)
+        .popover(isPresented: Binding(get: { open.on }, set: { open.on = $0 }), arrowEdge: .bottom) {
+            let matches = Self.families.filter { search.text.isEmpty || $0.localizedCaseInsensitiveContains(search.text) }
+            VStack(spacing: 6) {
+                TextField("Search fonts…", text: $search.text).textFieldStyle(.roundedBorder)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if search.text.isEmpty { row("SF Pro", value: "", note: "default") }
+                        ForEach(matches, id: \.self) { row($0, value: $0) }
+                        if matches.isEmpty { Text("No fonts found").font(.system(size: 12)).foregroundStyle(.secondary).padding(6) }
+                    }
+                }.frame(height: min(280, CGFloat(max(matches.count + (search.text.isEmpty ? 1 : 0), 1)) * 26))
+            }.padding(10).frame(width: 260)
+        }
+    }
+    private func row(_ name: String, value: String, note: String? = nil) -> some View {
+        Button { family = value; open.on = false } label: {
+            HStack {
+                Text(name).font(value.isEmpty ? .system(size: 13) : .custom(value, size: 13))
+                if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                Spacer()
+                if family == value { Image(systemName: "checkmark").font(.system(size: 11)) }
+            }.padding(.vertical, 4).padding(.horizontal, 6).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+final class ChromiumFontSearch: ObservableObject { @Published var text = "" }
+
 /// A row that hands off to another panel or page, with one button. Red text only for a destructive hand-off.
 struct ChromiumSettingsAction: View {
     let title: String
@@ -275,6 +313,15 @@ struct ChromiumGeneralPane: View {
         PanelGroupDivider()
         PanelItemRow(title: "Color mode", symbol: "circle.lefthalf.filled") {
             PanelPillPicker(label: "Color mode", options: Appearance.allCases.map { ($0.displayName, $0) }, selection: model.binding(\.appearance))
+        }
+        PanelGroupDivider()
+        PanelItemRow(title: "Interface font", symbol: "textformat") {
+            HStack(spacing: 8) {
+                ChromiumFontPicker(family: model.binding(\.uiFontFamily))
+                Picker("Font size", selection: model.binding(\.uiFontSize)) {
+                    ForEach(11...18, id: \.self) { Text("\($0) pt").tag(Double($0)) }
+                }.labelsHidden().fixedSize()
+            }
         }
         PanelGroupDivider()
         ChromiumSettingsToggle(title: "Reduce interface motion", symbol: "wind", isOn: model.binding(\.reduceMotion))

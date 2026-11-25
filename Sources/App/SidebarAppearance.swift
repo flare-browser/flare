@@ -9,9 +9,17 @@ enum SidebarMetrics {
     /// row pill radius about 12 (was 10).
     static let rowRadius: CGFloat = 12
     static let rowSpacing: CGFloat = 3
-    static let titleFont = Font.system(size: 15, weight: .regular)
+    /// The chosen interface font (Settings ▸ Appearance); empty family is the system font. Set from the stored settings.
+    static var fontFamily = ""
+    static var fontSize = CGFloat(AppSettings.defaultUIFontSize)
+    /// `Font.custom(family, size:)` for a chosen family, else `.system(size:)`; `delta` offsets the chosen size.
+    static func font(_ delta: CGFloat = 0, weight: Font.Weight = .regular) -> Font {
+        let size = fontSize + delta
+        return (fontFamily.isEmpty ? Font.system(size: size) : Font.custom(fontFamily, size: size)).weight(weight)
+    }
+    static var titleFont: Font { font() }
     /// The selected row's title is a touch heavier (medium) so it reads in light themes where the fill is faint.
-    static let selectedTitleFont = Font.system(size: 15, weight: .medium)
+    static var selectedTitleFont: Font { font(weight: .medium) }
     /// Squircle favourite tiles, wider than tall (, 4:3), about 40 pt high at a 242 pt sidebar; `tileHeight` is that nominal height for drop math.
     static let tileHeight: CGFloat = 46
     static let tileAspect: CGFloat = 1.5

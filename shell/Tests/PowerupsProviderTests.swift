@@ -7,7 +7,13 @@ func runPowerupsProviderTests() {
     // Provider detection from the one stored endpoint string.
     check(AssistantProvider.detect("") == .local && AssistantProvider.detect("http://127.0.0.1:11434") == .local, "powerups provider: empty and loopback endpoints are Local")
     check(AssistantProvider.detect("https://api.groq.com/openai/v1") == .groq && AssistantProvider.detect("https://api.openai.com/v1/") == .openai
-          && AssistantProvider.detect("https://openrouter.ai/api/v1") == .openrouter, "powerups provider: preset base URLs select their provider")
+          && AssistantProvider.detect("https://openrouter.ai/api/v1") == .openrouter
+          && AssistantProvider.detect("https://generativelanguage.googleapis.com/v1beta/openai/") == .gemini, "powerups provider: preset base URLs select their provider")
+    check(AssistantProvider.gemini.title == "Google Gemini" && AssistantProvider.gemini.defaultModel == "gemini-2.5-flash"
+          && AssistantProvider.gemini.baseURL == "https://generativelanguage.googleapis.com/v1beta/openai", "powerups provider: Gemini title, base URL and default model")
+    if case .success(.remote(let gemini)) = AssistantTarget.parse("https://generativelanguage.googleapis.com/v1beta/openai") {
+        check(gemini.chatURL.absoluteString == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", "powerups provider: Gemini requests go to {base}/chat/completions")
+    } else { check(false, "powerups provider: Gemini URL parses as remote") }
     check(AssistantProvider.detect("https://llm.example.com/v1") == .custom, "powerups provider: another https URL is Custom")
     check(AssistantProvider.groq.defaultModel == "openai/gpt-oss-20b" && AssistantProvider.openai.defaultModel == "gpt-4o-mini"
           && AssistantProvider.openrouter.defaultModel == "meta-llama/llama-3.3-70b-instruct:free", "powerups provider: default models per provider")

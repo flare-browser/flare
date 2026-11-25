@@ -190,6 +190,11 @@ struct AppSettings: Codable, Equatable {
     var soundEffects = false
     /// A light trackpad tap as tabs are dragged into a new place.
     var reorderHaptics = true
+    /// Interface font family for the sidebar; empty is the system font (SF Pro).
+    var uiFontFamily = ""
+    /// Interface font size in points for the sidebar.
+    var uiFontSize = AppSettings.defaultUIFontSize
+    static let defaultUIFontSize = 15.0
     /// Websites may read the current Space's colors as CSS variables (--flare-palette-*).
     var shareThemeWithWebsites = false
     /// Site Styles apply to the sites they target; off turns every Site Style off without deleting any.
@@ -272,6 +277,8 @@ struct AppSettings: Codable, Equatable {
         case sharedQuotes
         case soundEffects
         case reorderHaptics
+        case uiFontFamily
+        case uiFontSize
         case shareThemeWithWebsites
         case boostsEnabled
         case dragWindowFromPageTop
@@ -347,6 +354,8 @@ init() {}
         sharedQuotes = (try? c.decode(Bool.self, forKey: .sharedQuotes)) ?? true
         soundEffects = (try? c.decode(Bool.self, forKey: .soundEffects)) ?? false
         reorderHaptics = (try? c.decode(Bool.self, forKey: .reorderHaptics)) ?? true
+        uiFontFamily = (try? c.decode(String.self, forKey: .uiFontFamily)) ?? ""
+        uiFontSize = (try? c.decode(Double.self, forKey: .uiFontSize)) ?? Self.defaultUIFontSize
         shareThemeWithWebsites = (try? c.decode(Bool.self, forKey: .shareThemeWithWebsites)) ?? false
         boostsEnabled = (try? c.decode(Bool.self, forKey: .boostsEnabled)) ?? true
         dragWindowFromPageTop = (try? c.decode(Bool.self, forKey: .dragWindowFromPageTop)) ?? true

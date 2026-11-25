@@ -59,6 +59,8 @@ struct ChromiumSidebarLayout: Codable, Equatable {
     var folderPreviews = true
     var soundEffects = false
     var reorderHaptics = true
+    var uiFontFamily = ""
+    var uiFontSize = AppSettings.defaultUIFontSize
     /// Instant Links (Shift-Return in the command bar) is on.
     var instantLinks = true
     /// Tidy Tabs groups by topic with the local model (and by website when it is unavailable).
@@ -71,6 +73,8 @@ struct ChromiumSidebarLayout: Codable, Equatable {
     var askPage = false
     mutating func apply(_ settings: AppSettings) {
         sidebarWidth = settings.sidebarWidth
+        uiFontFamily = settings.uiFontFamily; uiFontSize = settings.uiFontSize
+        SidebarMetrics.fontFamily = uiFontFamily; SidebarMetrics.fontSize = CGFloat(uiFontSize)
         developerModeBar = settings.developerModeBar
         toolbarVisible = settings.showToolbar; folderPreviews = settings.folderPreviews
         soundEffects = settings.soundEffects; reorderHaptics = settings.reorderHaptics; instantLinks = settings.instantLinks; tidyByTopic = settings.tidyByTopic; tidyEnabled = settings.tidyTabsEnabled; askPage = settings.askPageEnabled

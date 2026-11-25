@@ -1872,7 +1872,7 @@ private struct ChromiumWorkspaceContent: View {
             // Section label: the Space name in small caps, then the tab count and a New Tab button.
             // The Space's icon and name, nothing else.
             WorkspaceMark(workspace:workspace,size:15).padding(.leading,5)
-            Text(workspace.name).font(.system(size:14.5,weight:.semibold)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+            Text(workspace.name).font(SidebarMetrics.font(-0.5,weight:.semibold)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
             // A window of another profile says so beside the Space name (it was only a tooltip on the Space icon).
             if let profile = layout.windowProfile.flatMap({ id in layout.profiles.first(where:{ $0.id == id }) }) {
                 Text(profile.name).font(.system(size:11,weight:.medium)).foregroundStyle(.secondary).lineLimit(1)
@@ -2124,7 +2124,7 @@ private struct ChromiumFolderRow: View {
         .popover(isPresented:Binding(get:{ preview.on },set:{ preview.on = $0 }),arrowEdge:.trailing) {
             if let content = ChromiumFolderPreview(folder,enabled:enabled) {
                 VStack(alignment:.leading,spacing:2) {
-                    Text(folder.name).font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).padding(.horizontal,8).padding(.bottom,4)
+                    Text(folder.name).font(SidebarMetrics.font(-3,weight:.semibold)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).padding(.horizontal,8).padding(.bottom,4)
                     ForEach(content.pages) { page in
                         Button { preview.on = false; model.send(.selectPage,record:page.id) } label: {
                             HStack(spacing:8) {
@@ -3104,7 +3104,7 @@ private struct ChromiumSpacePill: View {
     @ViewBuilder private var listingView: some View {
                 if let listing {
                     VStack(alignment:.leading,spacing:2) {
-                        Text(listing.name).font(.system(size:12,weight:.semibold)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).padding(.horizontal,8).padding(.bottom,4)
+                        Text(listing.name).font(SidebarMetrics.font(-3,weight:.semibold)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).padding(.horizontal,8).padding(.bottom,4)
                         ForEach(listing.rows) { row in
                             Button {
                                 preview.on = false

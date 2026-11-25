@@ -135,7 +135,7 @@ struct AssistantEndpoint: Equatable {
 /// (`AssistantTarget`), so a request can only go to the address the user selected. Local is Ollama on loopback; the rest
 /// speak the OpenAI chat-completions protocol over https and need an API key from the Keychain.
 enum AssistantProvider: String, CaseIterable, Identifiable {
-    case local, groq, openai, openrouter, custom
+    case local, groq, openai, openrouter, gemini, custom
     var id: String { rawValue }
 
     var title: String {
@@ -144,6 +144,7 @@ enum AssistantProvider: String, CaseIterable, Identifiable {
         case .groq: return "Groq"
         case .openai: return "OpenAI"
         case .openrouter: return "OpenRouter"
+        case .gemini: return "Google Gemini"
         case .custom: return "Custom (OpenAI-compatible)"
         }
     }
@@ -154,6 +155,7 @@ enum AssistantProvider: String, CaseIterable, Identifiable {
         case .groq: return "https://api.groq.com/openai/v1"
         case .openai: return "https://api.openai.com/v1"
         case .openrouter: return "https://openrouter.ai/api/v1"
+        case .gemini: return "https://generativelanguage.googleapis.com/v1beta/openai"
         case .local, .custom: return nil
         }
     }
@@ -164,6 +166,7 @@ enum AssistantProvider: String, CaseIterable, Identifiable {
         case .groq: return "openai/gpt-oss-20b"
         case .openai: return "gpt-4o-mini"
         case .openrouter: return "meta-llama/llama-3.3-70b-instruct:free"
+        case .gemini: return "gemini-2.5-flash"
         case .custom: return ""
         }
     }

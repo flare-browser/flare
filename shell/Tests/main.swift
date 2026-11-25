@@ -796,6 +796,12 @@ do {
     check(preferences.toolbarVisible && preferences.folderPreviews && !preferences.soundEffects && preferences.reorderHaptics, "sidebar preference defaults match the settings defaults")
     var changed = AppSettings(); changed.showToolbar = false; changed.folderPreviews = false; changed.soundEffects = true; changed.reorderHaptics = false
     preferences.apply(changed)
+    check(preferences.uiFontFamily.isEmpty && preferences.uiFontSize == 15 && AppSettings().uiFontFamily.isEmpty && AppSettings().uiFontSize == 15, "interface font defaults are SF Pro at the current size")
+    var fontChoice = AppSettings(); fontChoice.uiFontFamily = "Menlo"; fontChoice.uiFontSize = 13
+    preferences.apply(fontChoice)
+    check(preferences.uiFontFamily == "Menlo" && SidebarMetrics.fontFamily == "Menlo" && SidebarMetrics.fontSize == 13, "interface font follows the stored settings")
+    preferences.apply(AppSettings())
+    preferences.apply(changed)
     check(!preferences.toolbarVisible && !preferences.folderPreviews && preferences.soundEffects && !preferences.reorderHaptics, "sidebar preferences follow the stored settings")
 
     check([FlareIconStyle.sunrise, .ocean, .monochrome].allSatisfy { ChromiumAppIcon.image($0, resources: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")) != nil }, "every app icon style renders")
