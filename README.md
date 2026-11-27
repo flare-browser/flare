@@ -22,10 +22,21 @@ Flare's shared Swift lives in
 
 ## Install
 
-Download `Flare-<version>-macOS-arm64.zip` from [Releases](https://github.com/flare-browser/flare/releases), unzip it and
-move `Flare.app` to Applications. Flare needs an Apple Silicon Mac with macOS 13 or later. The app has an ad-hoc
-signature and is not notarized, so macOS blocks the first launch: Control-click `Flare.app`, choose Open, then Open
-again. Or run `xattr -dr com.apple.quarantine /Applications/Flare.app` once.
+Flare requires an Apple Silicon Mac with macOS 13 or later. You need access to the GitHub repository to download a private release.
+
+1. Download the macOS arm64 ZIP and its matching `.sha256` file from [Releases](https://github.com/flare-browser/flare/releases).
+2. In the download directory, verify the ZIP with `shasum -a 256 -c Flare-1.0.0-macOS-arm64.zip.sha256`. Use the checksum filename for your release. Continue only if the ZIP reports `OK`.
+3. Unzip it, move `Flare.app` to Applications, and try opening it.
+
+Flare is ad-hoc signed and has not been notarized by Apple. If macOS blocks the app and you trust the release, go to **System Settings → Privacy & Security → Open Anyway**, then confirm. See [Apple’s instructions](https://support.apple.com/en-us/102445).
+
+If you have [GitHub CLI](https://cli.github.com/) and have signed in to an account with release access, you can install from a Flare source checkout:
+
+```sh
+./Tools/install-release.sh v1.0.0
+```
+
+The script checks the ZIP against GitHub’s release digest and verifies the app bundle’s code signature. It leaves existing installations and macOS security settings untouched. Pass an existing writable directory as a second argument to install somewhere other than `/Applications`.
 
 ## Build
 

@@ -27,6 +27,17 @@ and ownership of engine and security updates. A download link or SHA-256 file is
 No signing credentials, hosted service, or release endpoint is configured in this source distribution.
 Keep signing keys and service credentials outside the source tree.
 
+### Private ZIP releases
+
+Upload the Apple Silicon ZIP and its matching SHA-256 file to the release. Keep the ZIP name
+`Flare-<version>-macOS-arm64.zip` so `Tools/install-release.sh v<version>` can select it.
+Test the published ZIP by passing a new writable directory to the installer. Check the written app
+and the first-launch guidance on a clean Mac before announcing the release.
+
+A standard public Homebrew cask needs a publicly downloadable artifact. Homebrew applies quarantine
+to casks, so a tap would still need the same first-launch guidance for an ad-hoc signed build.
+See [Homebrew’s security documentation](https://docs.brew.sh/Supply-Chain-Security).
+
 ### Developer ID packaging
 
 Notarisation tooling for the Chromium shell does not exist yet. The earlier WebKit app's
