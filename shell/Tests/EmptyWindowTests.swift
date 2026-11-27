@@ -37,6 +37,8 @@ func runEmptyWindowTests() {
     check(bridge.contains("if request.operation == .updateTab { store.saveSoon(next) } else { try store.save(next) }")
           && bridge.contains("document = next\n                store.saveSoon(next)") && bridge.contains("store.flush()"),
           "perf: tab activity and page titles are saved later off the main thread; structural changes save at once; quit and window close flush")
+    check(native.contains("if (browsers_.size() == 1 && !quitInProgress && ![self.workspaceReply[@\"selectedPage\"] isEqual:record]) {\n    NSDictionary* info = [self layout:@\"pageInfo\""),
+          "perf: a page event asks the layout about the page only when the window must select it, not on every title change")
     check(bridge.contains("if !includeArchive { projected?.archive = [] }") && bridge.contains("return reply(window: window, includeArchive: true)"),
           "perf: bridge replies leave out the Archive, except a full snapshot")
     typealias R = ChromiumSpaceReorder

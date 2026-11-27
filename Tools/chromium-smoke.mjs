@@ -548,7 +548,7 @@ async function start(profile, loadExtension = true, restore = false, anyPage = f
   assert.ok(child.spawnargs.includes('--use-mock-keychain'), 'every test launch uses the mock keychain');
   assert.ok(child.spawnargs.includes('--flare-test-notifications'), 'every test launch records notifications instead of posting them to the system');
   // Downloads of a test process must never reach the real Downloads folder: the switch is authoritative and points at a temp folder.
-  const testDownloadDir = child.spawnargs.find(a=>a.startsWith('--flare-test-download-dir='))?.slice(24);
+  const testDownloadDir = child.spawnargs.find(a=>a.startsWith('--flare-test-download-dir='))?.slice('--flare-test-download-dir='.length);
   assert.ok(testDownloadDir && path.isAbsolute(testDownloadDir) && testDownloadDir.startsWith(path.resolve(profile)) , 'every test launch passes --flare-test-download-dir pointing at a temp folder beside its data root');
   const state = {mockKeychain:true, child, exit:once(child,'exit'), text:'', cdp:null, reports:[], layoutReports:[], menuReports:[], boostReports:[], partial:''};
   running = state;

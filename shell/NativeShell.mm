@@ -2153,9 +2153,12 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
   }
   if (initialLoads.contains(identifier)) return;
   NSString* record = pageRecords[key];
-  NSDictionary* info = [self layout:@"pageInfo" fields:@{@"id":record}][@"page"];
-  if (!info) return;
+  // Every page event comes through here (loading, title, address): ask the layout about the page only when the window must
+  // also select it. A title or address change is then one bridge call (updateTab, which refuses an unknown page), and an
+  // event with nothing new is none.
   if (browsers_.size() == 1 && !quitInProgress && ![self.workspaceReply[@"selectedPage"] isEqual:record]) {
+    NSDictionary* info = [self layout:@"pageInfo" fields:@{@"id":record}][@"page"];
+    if (!info) return;
     if (![self.workspaceReply[@"workspace"] isEqual:info[@"workspace"]]) [self layout:@"selectWorkspace" fields:@{@"id":info[@"workspace"]}];
     [self layout:@"selectTab" fields:@{@"id":record}];
   }
