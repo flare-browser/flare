@@ -155,6 +155,10 @@ private func spaceDragOwnerTests(root: URL) {
     func current() -> BrowserModel { model(owner.request("snapshot", window)) }
     let urls = [a.uuidString: "https://example.com/a", b.uuidString: "https://example.com/b", c.uuidString: "https://example.com/c"]
 
+    let closing = (owner.request("pageInfo", window, ["id": c.uuidString])["page"] as? [String: Any])?["closeSuccessor"] as? String
+    let notClosing = (owner.request("pageInfo", window, ["id": a.uuidString])["page"] as? [String: Any])?["closeSuccessor"]
+    check(current().workspace(home)?.selectedID == c && closing == b.uuidString && notClosing == nil,
+          "page info names the same-Space tab that takes the selection when the selected tab closes, and none for an unselected tab")
     let top = owner.request("moveTabs", window, ["ids": [a.uuidString], "target": other.uuidString, "name": "regular", "before": existing.uuidString, "urls": urls])
     check(ok(top) && current().workspace(other)?.tabs.map(\.id) == [a, existing], "a drop at the top of another Space's today list lands first there")
     let pinned = owner.request("moveTabs", window, ["ids": [b.uuidString], "target": other.uuidString, "name": "pinned", "urls": urls])

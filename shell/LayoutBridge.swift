@@ -710,7 +710,11 @@ private final class ChromiumLayoutOwner {
         }
         if request.operation == .pageInfo {
             var result = ChromiumLayoutReply(ok:true)
-            do { result.page = try pageInfo(try request.requiredID()) }
+            do {
+                let id = try request.requiredID()
+                result.page = try pageInfo(id)
+                result.page?.closeSuccessor = (windows[request.window]?.projecting(document.layout) ?? document.layout).successorOfClosing(id)
+            }
             catch ModelError.unknownTab { throw ChromiumLayoutFailure(code:"missingPage",message:"That page is no longer in the shared layout.") }
             return result
         }
@@ -1955,6 +1959,8 @@ private struct ChromiumPageInfo: Encodable {
     var url: String?
     var kind: String
     var canLoad: Bool
+    /// The page this window's Space selects next if this one closes (nil unless this page is the Space's selection).
+    var closeSuccessor: UUID? = nil
 }
 
 private struct ChromiumLayoutFailure: Error, Codable, LocalizedError {

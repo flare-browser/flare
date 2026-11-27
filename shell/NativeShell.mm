@@ -1907,6 +1907,12 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
   for (const auto& browser : browsers_) if (browser->GetIdentifier() == identifier) { target = browser; break; }
   if (!target) return;
   if (emptyPlaceholders.contains(identifier) && browsers_.size() == 1) return;  // the empty window's only tab: nothing to close
+  // The engine picks the next page from its own strip, which spans every Space of this window. The layout's choice (the
+  // neighbour in the same Space) is selected first, so closing the selected page never lands in another Space.
+  if (self.layoutWindow && !self.savesNothing && self.focused == identifier && pageRecords[@(identifier)]) {
+    NSString* next = [self layout:@"pageInfo" fields:@{@"id":pageRecords[@(identifier)]}][@"page"][@"closeSuccessor"];
+    if ([next isKindOfClass:NSString.class]) [self selectRecord:next];
+  }
   FlareNativeWillCloseTab(target);
   target->GetHost()->CloseBrowser(false);
 }

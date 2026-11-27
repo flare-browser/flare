@@ -33,6 +33,7 @@ func runModelTests(root: URL) {
     treeTests()
     placementTests()
     dropAndNudgeTests()
+    closeSuccessorTests()
     archiveTests()
     activityTests()
     persistenceV3Tests(root: root)
@@ -706,4 +707,27 @@ private func legacyRemovedFeatureTests() {
           "an auto-updating folder loads as a plain folder that keeps its pages")
     check(current.pinnedPages.count == 1 && current.tabs.map(\.id).contains(kept) && !current.tabs.map(\.id).contains(droppedTab),
           "retired internal pages, pinned or in a tab, are dropped and the other pages stay")
+}
+
+/// Closing the selected page selects its neighbour in the same Space, whatever other Spaces hold.
+private func closeSuccessorTests() {
+    var f = Fixture()
+    let home = f.home
+    let a = f.tab("https://a.test/"), b = f.tab("https://b.test/"), c = f.tab("https://c.test/")
+    let other = try! f.model.addWorkspace(name: "Other", icon: nil, color: .gray)
+    try! f.model.selectWorkspace(other)
+    let o = f.tab("https://o.test/", select: true)
+    try! f.model.selectWorkspace(home)
+    _ = f.model.select(c)
+    check(f.model.successorOfClosing(c) == b, "closing the last selected tab selects the tab before it, in the same Space")
+    _ = f.model.select(a)
+    check(f.model.successorOfClosing(a) == b, "closing the first selected tab selects the next one")
+    check(f.model.successorOfClosing(b) == nil, "a tab that is not selected has no successor")
+    check(f.model.successorOfClosing(o) == nil, "another Space's selection is not this one's successor")
+    var closed = f.model
+    closed.removeTab(a)
+    check(closed.workspace(home)?.selectedID == b, "removing the selected tab applies the same successor")
+    let fav = try! { () -> UUID in try f.model.favorite(b, url: "https://b.test/"); return b }()
+    _ = f.model.select(fav)
+    check(f.model.successorOfClosing(fav) == a, "closing a selected Favorite selects the first ordinary tab")
 }

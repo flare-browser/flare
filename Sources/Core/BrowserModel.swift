@@ -393,17 +393,32 @@ struct BrowserModel: Codable, Equatable {
         }
     }
 
+    /// The page workspace `w` selects once `id` closes: an ordinary tab's neighbour, else the first ordinary tab or other pinned page.
+    func selectionAfterClosing(_ id: UUID, in w: Int) -> UUID? {
+        let space = workspaces[w]
+        if let t = space.tabs.firstIndex(where: { $0.id == id }) {
+            let rest = space.tabs.filter { $0.id != id }
+            return rest.isEmpty ? space.pinnedPages.first?.id : rest[min(t, rest.count - 1)].id
+        }
+        return space.tabs.first?.id ?? space.pinnedPages.first { $0.id != id }?.id
+    }
+
+    /// The page that becomes selected when `id` closes, when `id` is its Space's selection; nil otherwise. The shell selects it
+    /// before the engine closes the page, so the engine's own choice (which ignores Spaces) never decides.
+    func successorOfClosing(_ id: UUID) -> UUID? {
+        guard let w = workspaces.indices.first(where: { workspaces[$0].selectableIDs.contains(id) }), workspaces[w].selectedID == id else { return nil }
+        return selectionAfterClosing(id, in: w)
+    }
+
     /// Removes an ordinary tab and moves its workspace's selection to a neighbour if it was selected.
     @discardableResult
     mutating func removeTab(_ id: UUID) -> Bool {
         guard case .regular(let wsID)? = location(of: id), let w = index(of: wsID),
               let t = workspaces[w].tabs.firstIndex(where: { $0.id == id }) else { return false }
+        let next = workspaces[w].selectedID == id ? selectionAfterClosing(id, in: w) : nil
         workspaces[w].tabs.remove(at: t)
         workspaces[w].topics = TabTopic.reconciled(workspaces[w].topics, tabs: workspaces[w].tabs)
-        if workspaces[w].selectedID == id {
-            let tabs = workspaces[w].tabs
-            workspaces[w].selectedID = tabs.isEmpty ? workspaces[w].pinnedPages.first?.id : tabs[min(t, tabs.count - 1)].id
-        }
+        if workspaces[w].selectedID == id { workspaces[w].selectedID = next }
         return true
     }
 
@@ -411,7 +426,7 @@ struct BrowserModel: Codable, Equatable {
     mutating func deselect(_ id: UUID) {
         let i = currentIndex
         guard workspaces[i].selectedID == id else { return }
-        workspaces[i].selectedID = workspaces[i].tabs.first?.id ?? workspaces[i].pinnedPages.first { $0.id != id }?.id
+        workspaces[i].selectedID = selectionAfterClosing(id, in: i)
     }
 
     // Conversions between homes are all `place`; these keep the named entry points.

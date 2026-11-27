@@ -31,6 +31,12 @@ func runEmptyWindowTests() {
     let native = ewSource("shell/NativeShell.mm")
     check(native.contains("startupPlaceholders.contains(browser->GetIdentifier())) {") && native.contains("LoadURL(\"about:blank\")"), "empty window: a placeholder goes to a blank page, never the start page or Chromium's landing page")
     check(native.contains("CefRefPtr<CefBrowser> target;\n  for (const auto& browser : browsers_) if (browser->GetIdentifier() == identifier) { target = browser; break; }\n  if (!target) return;"), "close tab: closeIdentifier holds its own CefRefPtr, never an element of browsers_, across FlareNativeWillCloseTab (which appends the placeholder)")
+    check(native.contains("[self layout:@\"pageInfo\" fields:@{@\"id\":pageRecords[@(identifier)]}][@\"page\"][@\"closeSuccessor\"]")
+          && native.contains("if ([next isKindOfClass:NSString.class]) [self selectRecord:next];\n  }\n  FlareNativeWillCloseTab(target);"),
+          "close tab: the layout's same-Space successor is selected before the engine closes the page, so the engine never picks across Spaces")
+    check(sidebar.contains("ChromiumWhileDragging(drag:model.spaceDrag) { dragging in") && !sidebar.contains("if model.spaceDrag.state.active && shownFavorites")
+          && sidebar.contains("if dragging && shownFavorites.count < BrowserModel.maxFavorites { ChromiumFavoriteGhostTile(plus:true) }"),
+          "favorites: the grid's drop slot observes the drag session, so it goes when the drag ends instead of staying until the next model change")
     check(native.contains("if (blank || !IsWebAddress(url)) return;"), "empty window: a blank page is never saved, so no New Tab row is made for it")
     check(!sidebar.contains("Text(\"No tabs open\")") && sidebar.contains("No tabs open. Press Command T for a new tab."), "empty window: the page area is blank, with no New Tab text or button")
     check(native.contains("LoadURL(url.length ? url.UTF8String : \"about:blank\")"), "restore: a saved blank page loads a blank page, not Chromium's landing page")

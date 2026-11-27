@@ -1801,6 +1801,14 @@ private struct ChromiumSplitChip: View {
     }
 }
 
+/// Re-renders its content when a drag starts or ends: the model does not publish the drag session's changes, so a view that
+/// reads the session through the model alone keeps what it drew while the drag was still active.
+private struct ChromiumWhileDragging<Content: View>: View {
+    @ObservedObject var drag: ChromiumSpaceDragSession
+    @ViewBuilder let content: (Bool) -> Content
+    var body: some View { content(drag.state.active) }
+}
+
 /// An empty Favorites slot shown while a tab is dragged: a faint squircle, the first one marked with a star.
 private struct ChromiumFavoriteGhostTile: View {
     var plus = false
@@ -1852,8 +1860,9 @@ private struct ChromiumWorkspaceContent: View {
         VStack(spacing:workspace.favorites.isEmpty ? 8 : 2) {
         if workspace.favorites.isEmpty { ChromiumFavoritesDropStrip(model:model,drag:model.spaceDrag,workspace:workspace) }
         if !shownFavorites.isEmpty {
+        ChromiumWhileDragging(drag:model.spaceDrag) { dragging in
             // The row fills the sidebar, so two Favorites are half-width tiles and three are thirds (up to four per row).
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:SidebarMetrics.tileSpacing),count:SidebarMetrics.favoriteColumns(shownFavorites.count + (model.spaceDrag.state.active ? 1 : 0))),spacing:SidebarMetrics.tileSpacing) {
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:SidebarMetrics.tileSpacing),count:SidebarMetrics.favoriteColumns(shownFavorites.count + (dragging ? 1 : 0))),spacing:SidebarMetrics.tileSpacing) {
                 ForEach(shownFavorites) { page in
                     let tint = SiteIconTint.color(model.favicon(model.livePage(page.id)?.url ?? page.url))
                     SidebarFavoriteButton(selected:workspace.selectedID == page.id,title:page.displayTitle,tint:tint,select:{ model.send(.selectPage,record:page.id) }) {
@@ -1868,13 +1877,14 @@ private struct ChromiumWorkspaceContent: View {
                         model.send(.splitPage,record:moved,name:"right",anchor:page.id)
                     })
                 }
-                if model.spaceDrag.state.active && shownFavorites.count < BrowserModel.maxFavorites { ChromiumFavoriteGhostTile(plus:true) }
+                if dragging && shownFavorites.count < BrowserModel.maxFavorites { ChromiumFavoriteGhostTile(plus:true) }
             }
             .modifier(ChromiumRecordDrop(accent:model.spaceAccent,cornerRadius:SidebarMetrics.rowRadius,accepts:{ id in workspace.tabs.contains(where:{$0.id == id && $0.url != nil}) || model.carriesForeign(id) }) {
                 if model.carriesForeign($0) { _ = model.dropAcrossSpaces($0,into:workspace.id,placement:.favoritesEnd); return }
                 let group = model.dragGroup(for:$0)
                 if group.count > 1 { model.send(.favoritePages,records:group) } else { model.send(.favoritePage,record:$0) }
             })
+                }
         }
         HStack(spacing:8) {
             // Section label: the Space name in small caps, then the tab count and a New Tab button.
