@@ -229,9 +229,19 @@ final class ChromiumSidebarModel: ObservableObject {
         ChromiumWindowMetrics.page(size:size,sidebar:CGFloat(windowFrame ?? 0),bar:snapshot.workspaceLayout?.toolbarVisible ?? true,immersive:immersive,hidden:hiddenChrome)
     }
     /// Where a drag of the sidebar's edge is, before it ends; the sidebar resizes or collapses on release, as the WebKit app's does.
-    @Published var widthDraft: Double? = nil
+    /// Not published: every pointer move changes it, and nothing draws it (the width applies on release). Only the two facts
+    /// the views show are published, and they change at most a few times per drag, so the sidebar is not re-rendered on
+    /// every move.
+    var widthDraft: Double? = nil {
+        didSet {
+            let resizing = widthDraft != nil, collapse = widthDraft.map(SidebarWidthRule.collapses) ?? false
+            if resizing != widthResizing { widthResizing = resizing }
+            if collapse != wantsCollapse { wantsCollapse = collapse }
+        }
+    }
     private var widthStart: Double? = nil
-    var wantsCollapse: Bool { widthDraft.map(SidebarWidthRule.collapses) ?? false }
+    @Published private(set) var widthResizing = false
+    @Published private(set) var wantsCollapse = false
     func dragWidth(_ delta: Double) {
         guard delta.isFinite else { return }
         if widthStart == nil { widthStart = snapshot.workspaceLayout?.sidebarWidth ?? AppSettings.defaultSidebarWidth }
@@ -245,15 +255,18 @@ final class ChromiumSidebarModel: ObservableObject {
     @Published var paletteOpen = false { didSet { if !paletteOpen { suggestions.cancel() } } }
     /// Search suggestions for the typed text: the layout says whether and where to ask; this fetches off the main thread.
     let suggestions = ChromiumSuggestionLoader()
-    @Published var paletteQuery = ""
-    @Published var palette: [ChromiumPaletteItem] = []
-    @Published var paletteSelection = 0
-    @Published var paletteFocus = 0
+    /// The command bar's per-keystroke state (query, results, highlighted row) lives in its own object, observed only by the
+    /// command bar: as published properties of this model each keystroke re-rendered every sidebar row behind the bar.
+    let paletteState = ChromiumPaletteState()
+    var paletteQuery: String { get { paletteState.query } set { paletteState.query = newValue } }
+    var palette: [ChromiumPaletteItem] { get { paletteState.items } set { paletteState.items = newValue } }
+    var paletteSelection: Int { get { paletteState.selection } set { paletteState.selection = newValue } }
+    var paletteFocus: Int { get { paletteState.focus } set { paletteState.focus = newValue } }
     /// The sidebar search field's text: filters the rows already in the sidebar (never opens the command bar).
     @Published var sidebarFilter = ""
     @Published var sidebarFilterFocus = 0
     /// The command bar's results belong to this typed text; results for any other text are stale and never shown.
-    @Published var paletteResultsQuery: String? = nil
+    var paletteResultsQuery: String? { get { paletteState.resultsQuery } set { paletteState.resultsQuery = newValue } }
     /// Opened with ⌘T: an address or search opens in a new tab, as in Flare.app.
     @Published var paletteNewTab = false
     let gesture = WorkspaceSwipeModel()
@@ -1119,7 +1132,9 @@ struct ChromiumLoadingLine: View {
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width * 0.28
-            TimelineView(.animation(minimumInterval: nil, paused: reduced)) { context in
+            // 60 frames a second is smooth for a 2-point sweep; on a 120 Hz display an uncapped timeline re-ran this body
+            // twice as often while any page loaded.
+            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduced)) { context in
                 let progress = CGFloat(Self.sweep(at: context.date.timeIntervalSinceReferenceDate))
                 let full: CGFloat = geometry.size.width
                 let x: CGFloat = reduced ? (full - width) / 2 : (full + width) * progress - width
@@ -1197,10 +1212,22 @@ private struct ChromiumPageBar: View {
     }
 }
 
+/// The command bar's state that changes on each keystroke (see `ChromiumSidebarModel.paletteState`).
+final class ChromiumPaletteState: ObservableObject {
+    @Published var query = ""
+    @Published var items: [ChromiumPaletteItem] = []
+    @Published var selection = 0
+    @Published var focus = 0
+    /// The typed text the results belong to; results for any other text are stale and never shown.
+    @Published var resultsQuery: String? = nil
+}
+
 /// Flare.app's command bar (CommandBarView), with results ranked by the same engine in the layout. Layout: single-line rows (leading
 /// icon, title, inline detail, trailing action hint), sections only when results mix kinds, no footer.
 private struct ChromiumCommandBar: View {
     @ObservedObject var model: ChromiumSidebarModel
+    /// Observed here only: the query, results and highlight redraw the bar, not the sidebar.
+    @ObservedObject var state: ChromiumPaletteState
     @Environment(\.colorScheme) private var colorScheme
     @Namespace private var selection
     /// No scrim is drawn over the page (measured: outside pixels unchanged), only a drop shadow; the bar itself is opaque.
@@ -1466,7 +1493,7 @@ private struct ChromiumWindowChrome: View {
                         .transition(.opacity)
                 }
                 ChromiumFindOverlay(find:model.find,model:model,page:model.pageRect(size:geometry.size))
-                if model.paletteOpen { ChromiumCommandBar(model:model).transition(ChromiumWindowMetrics.commandTransition) }
+                if model.paletteOpen { ChromiumCommandBar(model:model,state:model.paletteState).transition(ChromiumWindowMetrics.commandTransition) }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .animation(.easeOut(duration:0.15),value:model.nearCorner)
@@ -1496,7 +1523,7 @@ private struct ChromiumWindowChrome: View {
                 if !model.coversPage {
                     ChromiumFindOverlay(find:model.find,model:model,page:model.pageRect(size:geometry.size))
                 }
-                if model.paletteOpen { ChromiumCommandBar(model:model).transition(ChromiumWindowMetrics.commandTransition) }
+                if model.paletteOpen { ChromiumCommandBar(model:model,state:model.paletteState).transition(ChromiumWindowMetrics.commandTransition) }
             }
             .animation(ChromiumWindowMetrics.commandAnimation(open:model.paletteOpen),value:model.paletteOpen)
         }
@@ -1662,7 +1689,7 @@ private struct ChromiumSidebarResizeHandle: View {
         // The line stays 3 pt inside the sidebar edge; the invisible hit area is `resizeHitWidth` wide and centred on that edge.
         Color.clear.frame(width:ChromiumWindowMetrics.resizeHitWidth)
             .overlay(alignment:.leading) {
-                Rectangle().fill(Color.primary.opacity(model.wantsCollapse ? 0.3 : model.widthDraft != nil ? 0.24 : hover.on ? 0.16 : 0)).frame(width:3)
+                Rectangle().fill(Color.primary.opacity(model.wantsCollapse ? 0.3 : model.widthResizing ? 0.24 : hover.on ? 0.16 : 0)).frame(width:3)
                     .padding(.leading,ChromiumWindowMetrics.resizeHitInside - 3)
             }
             .offset(x:ChromiumWindowMetrics.resizeHitInside)
@@ -1708,10 +1735,33 @@ enum ChromiumUnavailableRow {
     static func help(title: String) -> String { title.isEmpty ? "This page is not available here" : "\(title) is not available here" }
 }
 
+/// A sidebar row. It observes the model only to read the few facts a row shows (its icon, the filter, rename and multi-
+/// selection state); the row itself (`ChromiumSidebarRowContent`) compares those values and is redrawn only when its own
+/// change: a title change in one tab, a loading flip or an icon arriving no longer redraws every row of the sidebar.
 private struct ChromiumSidebarRow: View {
     let page: ChromiumSidebarSnapshot.Page
     let selected: Bool
     @ObservedObject var model: ChromiumSidebarModel
+    var directNative = false
+    var role: String? = nil
+    var leftSaved = false
+    var inSplit = false
+    var body: some View {
+        ChromiumSidebarRowContent(page:page,selected:selected,model:model,directNative:directNative,role:role,leftSaved:leftSaved,inSplit:inSplit,
+            icon:model.favicon(page.url),highlight:model.sidebarFilter,
+            renaming:page.record != nil && !directNative && model.renamingTab == page.record,
+            chosen:!directNative && page.record.map(model.multi.contains) == true,
+            blankWindow:model.snapshot.isBlank == true)
+            .equatable()
+    }
+}
+
+private struct ChromiumSidebarRowContent: View, Equatable {
+    let page: ChromiumSidebarSnapshot.Page
+    let selected: Bool
+    /// Not observed: the row's inputs below carry what it shows; the model is used for actions and the child views that
+    /// observe it themselves (rename field, split chip, page menu).
+    let model: ChromiumSidebarModel
     var directNative = false
     /// "Pinned page" for a row of the pinned tree, else nil; read out with the page's state.
     var role: String? = nil
@@ -1719,19 +1769,28 @@ private struct ChromiumSidebarRow: View {
     var leftSaved = false
     /// The page is a pane of a split: the row shows a split chip, which also separates the split.
     var inSplit = false
+    let icon: NSImage?
+    let highlight: String
+    let renaming: Bool
+    let chosen: Bool
+    let blankWindow: Bool
+    static func == (a: Self, b: Self) -> Bool {
+        a.page == b.page && a.selected == b.selected && a.model === b.model && a.directNative == b.directNative && a.role == b.role
+            && a.leftSaved == b.leftSaved && a.inSplit == b.inSplit && a.icon === b.icon && a.highlight == b.highlight
+            && a.renaming == b.renaming && a.chosen == b.chosen && a.blankWindow == b.blankWindow
+    }
     @StateObject private var hover = Flag()
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.colorScheme) private var scheme
     /// False for an internal page that is not available: the caller disables the row, and it then drops to the disabled look.
     @Environment(\.isEnabled) private var isEnabled
-    private var chosen: Bool { !directNative && page.record.map(model.multi.contains) == true }
     private var titleButton: some View {
         Button {
             if let record = page.record, !directNative { if !model.clickRow(record) { model.send(.selectPage,id:page.id,record:record) } }
             else { model.send(.select,id:page.id) }
         } label: {
-            SidebarPageLabel(title:page.title.isEmpty ? "New Tab" : page.title,selected:selected,host:page.displayHost,highlight:model.sidebarFilter) {
-                if !leftSaved { SidebarPageIcon(host:page.displayHost,image:model.favicon(page.url),customIcon:page.customIcon,isLoading:page.loading,blankTab:ChromiumFaviconRules.isBlankTab(page.url),size:SidebarMetrics.rowIcon).accessibilityHidden(true) }
+            SidebarPageLabel(title:page.title.isEmpty ? "New Tab" : page.title,selected:selected,host:page.displayHost,highlight:highlight) {
+                if !leftSaved { SidebarPageIcon(host:page.displayHost,image:icon,customIcon:page.customIcon,isLoading:page.loading,blankTab:ChromiumFaviconRules.isBlankTab(page.url),size:SidebarMetrics.rowIcon).accessibilityHidden(true) }
             }
         }.buttonStyle(SidebarPressStyle()).flareFocusRing(radius:SidebarMetrics.rowRadius)
         .opacity(page.unloaded == true ? FlareChrome.unloadedOpacity(scheme) : 1)
@@ -1739,7 +1798,7 @@ private struct ChromiumSidebarRow: View {
     /// Rename for an open tab: the icon stays, the title becomes a text field.
     private func renameField(_ record: UUID) -> some View {
         HStack(spacing:10) {
-            SidebarPageIcon(host:page.displayHost,image:model.favicon(page.url),customIcon:page.customIcon,isLoading:page.loading,blankTab:ChromiumFaviconRules.isBlankTab(page.url),size:SidebarMetrics.rowIcon).accessibilityHidden(true)
+            SidebarPageIcon(host:page.displayHost,image:icon,customIcon:page.customIcon,isLoading:page.loading,blankTab:ChromiumFaviconRules.isBlankTab(page.url),size:SidebarMetrics.rowIcon).accessibilityHidden(true)
             ChromiumInlineTabName(model:model,record:record)
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
@@ -1747,7 +1806,7 @@ private struct ChromiumSidebarRow: View {
         HStack(spacing:0) {
             if leftSaved, let record = page.record {
                 Button { model.send(.resetPinnedTab,record:record) } label: {
-                    SidebarPageIcon(host:page.displayHost,image:model.favicon(page.url),customIcon:page.customIcon,isLoading:page.loading,blankTab:ChromiumFaviconRules.isBlankTab(page.url),size:SidebarMetrics.rowIcon)
+                    SidebarPageIcon(host:page.displayHost,image:icon,customIcon:page.customIcon,isLoading:page.loading,blankTab:ChromiumFaviconRules.isBlankTab(page.url),size:SidebarMetrics.rowIcon)
                         .overlay(alignment:.bottomTrailing) {
                             Image(systemName:"arrow.uturn.backward.circle.fill").font(.system(size:9,weight:.bold))
                                 .foregroundStyle(.secondary).background(Circle().fill(.background)).offset(x:3,y:3)
@@ -1757,7 +1816,7 @@ private struct ChromiumSidebarRow: View {
                 }.buttonStyle(SidebarPressStyle()).flareFocusRing(radius:FlareChrome.Radius.control).help("Back to Pinned Page")
                 .accessibilityLabel("Back to pinned page").padding(.leading,-6).padding(.trailing,4)
             }
-            if let record = page.record, !directNative, model.renamingTab == record { renameField(record) } else { titleButton }
+            if renaming, let record = page.record { renameField(record) } else { titleButton }
             if inSplit, !directNative, let record = page.record {
                 ChromiumSplitChip(model:model,record:record,title:page.title,rowHovered:hover.on || selected)
             }
@@ -1788,7 +1847,7 @@ private struct ChromiumSidebarRow: View {
         .accessibilityAction(named:Text("Close Tab")) { close() }
         .contextMenu {
             if let record = page.record, !directNative { ChromiumPageMenu(model:model,record:record,canSave:page.canSave) }
-            else if model.snapshot.isBlank == true, page.canSave { Button("Move to Saved Window") { model.send(.moveToSavedWindow,id:page.id) } }
+            else if blankWindow, page.canSave { Button("Move to Saved Window") { model.send(.moveToSavedWindow,id:page.id) } }
         }
     }
     private func close() {
@@ -1886,6 +1945,8 @@ private struct ChromiumWorkspaceContent: View {
     private var shownPinRows: [PinRow] { filter?.pinned ?? workspace.pinTree.rows() }
     private var shownTabIDs: [UUID] { filter?.tabs ?? workspace.tabs.map(\.id) }
     var body: some View {
+        // Looked up once per pass: each row used to rebuild the topic list, search the tabs and flatten the pin tree.
+        let lookup = ChromiumWorkspaceLookup(workspace)
         VStack(spacing:workspace.favorites.isEmpty ? 8 : 2) {
         if workspace.favorites.isEmpty { ChromiumFavoritesDropStrip(model:model,drag:model.spaceDrag,workspace:workspace) }
         if !shownFavorites.isEmpty {
@@ -1943,26 +2004,26 @@ private struct ChromiumWorkspaceContent: View {
                     Text(ChromiumSidebarHeaderRule.noMatches).font(.system(size:12)).foregroundStyle(.secondary)
                         .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,12).padding(.top,2)
                         .accessibilityLabel(ChromiumSidebarHeaderRule.noMatches)
-                } else if filter == nil, ChromiumEmptySpace.shows(pinned:workspace.pinTree.isEmpty ? 0 : 1,tabs:workspace.tabs.count,extra:extraViews.count) {
+                } else if filter == nil, ChromiumEmptySpace.shows(pinned:workspace.pinTree.isEmpty ? 0 : 1,tabs:workspace.tabs.count,extra:extraViews(lookup).count) {
                     Text(ChromiumEmptySpace.hint).font(.system(size:12)).foregroundStyle(.secondary)
                         .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,12).padding(.top,2)
                         .accessibilityLabel(ChromiumEmptySpace.hint)
                 }
                 ForEach(ChromiumSplitPlan.rows(tabs:shownTabIDs,groups:layout.splitGroups)) { row in
                     // A topic's heading sits above its first tab, as in the WebKit sidebar.
-                    if let heading = topicHeading(row) {
+                    if let heading = lookup.heading(row.ids) {
                         Text(heading).font(.system(size:11,weight:.semibold)).foregroundStyle(.secondary)
                             .frame(maxWidth:.infinity,alignment:.leading)
                             .padding(.horizontal,12).padding(.top,10).padding(.bottom,3)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    tabRow(row).transition(.opacity.combined(with:.scale(scale:0.98,anchor:.top)))
+                    tabRow(row, lookup).transition(.opacity.combined(with:.scale(scale:0.98,anchor:.top)))
                 }
-                ForEach(filter == nil ? extraViews : []) { page in
+                ForEach(filter == nil ? extraViews(lookup) : []) { page in
                     ChromiumSidebarRow(page:page,selected:page.id == model.snapshot.selected,model:model,directNative:true)
                 }
             }.padding(.vertical,6)
-            .animation(FlareChrome.disclosure(ChromiumWindowMetrics.reduceMotion),value:workspace.pinTree.rows().count)
+            .animation(FlareChrome.disclosure(ChromiumWindowMetrics.reduceMotion),value:lookup.pinRowCount)
             .animation(ChromiumWindowMetrics.reduceMotion ? nil : ChromiumSidebarMotion.list,value:layout.splitGroups)
         }.sidebarScrollEdges().accessibilityLabel("\(workspace.name) tabs")
         // The empty part of the list (rows keep their own menus, which win where they are).
@@ -2001,16 +2062,12 @@ private struct ChromiumWorkspaceContent: View {
     private var todayDivider: ChromiumTodayDivider.Plan? {
         ChromiumTodayDivider.state(pinned:workspace.pinTree.isEmpty ? 0 : 1,tabs:workspace.tabs.count,canUndoTidy:layout.canUndoTidy)
     }
-    private func topicHeading(_ row: ChromiumTabRow) -> String? {
-        let ids = row.ids
-        return workspace.visibleTopics.first { topic in topic.ids.first.map(ids.contains) ?? false }?.label
-    }
-    @ViewBuilder private func tabRow(_ row: ChromiumTabRow) -> some View {
+    @ViewBuilder private func tabRow(_ row: ChromiumTabRow, _ lookup: ChromiumWorkspaceLookup) -> some View {
         switch row {
         case .split(let members):
             ChromiumSplitPill(model:model,layout:layout,members:members)
         case .tab(let id):
-            if let page = workspace.tabs.first(where:{ $0.id == id }) {
+            if let page = lookup.tabs[id] {
                 recordRow(page.id,title:ChromiumTabRename.shownTitle(custom:page.customTitle,live:model.livePage(page.id)?.title,stored:page.title),url:page.url)
                     .modifier(ChromiumTabReorder(model:model,record:page.id,saved:{ workspace.selectableIDs.contains($0) }))
             }
@@ -2024,12 +2081,35 @@ private struct ChromiumWorkspaceContent: View {
             .modifier(ChromiumSpaceDragRow(session:model.spaceDrag,id:id,shown:workspace.id))
             .id(id)
     }
-    private var extraViews: [ChromiumSidebarSnapshot.Page] {
+    private func extraViews(_ lookup: ChromiumWorkspaceLookup) -> [ChromiumSidebarSnapshot.Page] {
         model.snapshot.pages.filter { page in
             guard let record = page.record else { return true }
-            guard workspace.selectableIDs.contains(record) else { return page.workspace == nil }
+            guard lookup.selectable.contains(record) else { return page.workspace == nil }
             return model.livePage(record)?.id != page.id
         }
+    }
+}
+
+/// One pass's lookups over a Space for the sidebar list: tabs by identity, the selectable pages, the topic headings by their
+/// first tab, and the pin row count.
+struct ChromiumWorkspaceLookup {
+    let tabs: [UUID: TabRecord]
+    let selectable: Set<UUID>
+    let pinRowCount: Int
+    private let headings: [UUID: (order: Int, label: String)]
+    init(_ workspace: Workspace) {
+        tabs = Dictionary(workspace.tabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        selectable = Set(workspace.selectableIDs)
+        pinRowCount = workspace.pinTree.rows().count
+        var headings: [UUID: (order: Int, label: String)] = [:]
+        for (order, topic) in workspace.visibleTopics.enumerated() {
+            if let first = topic.ids.first, headings[first] == nil { headings[first] = (order, topic.label) }
+        }
+        self.headings = headings
+    }
+    /// The heading shown above a row: the first topic (in topic order) whose first tab is in the row.
+    func heading(_ ids: [UUID]) -> String? {
+        ids.compactMap { headings[$0] }.min { $0.order < $1.order }?.label
     }
 }
 
@@ -2714,12 +2794,24 @@ public func flareSidebarSetSuggestionSource(_ view: UnsafeMutableRawPointer?, _ 
     }
 }
 
+/// The native shell sends one snapshot's bytes to the top strip and then to the sidebar: they are decoded once. Main thread.
+enum ChromiumSnapshotDecoding {
+    nonisolated(unsafe) private static var lastData = Data()
+    nonisolated(unsafe) private static var lastSnapshot: ChromiumSidebarSnapshot?
+    static func decode(_ data: Data) -> ChromiumSidebarSnapshot? {
+        if let lastSnapshot, data == lastData { return lastSnapshot }
+        guard let snapshot = try? JSONDecoder().decode(ChromiumSidebarSnapshot.self, from: data) else { return nil }
+        lastData = data; lastSnapshot = snapshot
+        return snapshot
+    }
+}
+
 @_cdecl("FlareSidebarUpdate")
 public func flareSidebarUpdate(_ view: UnsafeMutableRawPointer?, _ bytes: UnsafePointer<UInt8>?, _ count: Int) -> Bool {
     let started = DispatchTime.now().uptimeNanoseconds
     defer { FlarePerfCounters.add(.sidebarUpdate, DispatchTime.now().uptimeNanoseconds - started) }
     guard Thread.isMainThread, let view, let bytes, count > 0, count <= 4_194_304,
-          let snapshot = try? JSONDecoder().decode(ChromiumSidebarSnapshot.self,from:Data(bytes:bytes,count:count)),
+          let snapshot = ChromiumSnapshotDecoding.decode(Data(bytes:bytes,count:count)),
           (!(snapshot.isPrivate || snapshot.isBlank == true) || snapshot.workspaceLayout == nil), snapshot.pages.count <= BrowserModel.maxWorkspaces * (BrowserModel.maxTabsPerWorkspace + BrowserModel.maxPinnedPerWorkspace + BrowserModel.maxFavorites), Set(snapshot.pages.map(\.id)).count == snapshot.pages.count else { return false }
     return MainActor.assumeIsolated {
     let host = Unmanaged<ChromiumSidebarHost>.fromOpaque(view).takeUnretainedValue()

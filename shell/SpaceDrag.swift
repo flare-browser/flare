@@ -224,13 +224,21 @@ final class ChromiumSpaceDragSession: ObservableObject {
     }
     private func tick() {
         let now = Self.now
-        if let space = spring.due(at: now), state.active, !state.dropped, space != shown() {
+        // The clock ticks 20 times a second: each published value is assigned only when the tick changed it, so the rows and
+        // dots observing the session are not re-rendered on every tick of an unchanged drag.
+        var nextSpring = spring
+        let due = nextSpring.due(at: now)
+        if nextSpring != spring { spring = nextSpring }
+        if let space = due, state.active, !state.dropped, space != shown() {
             if let current = shown() { state.springOpened(from: current) }
             select(space)
         }
         let buttonDown = NSEvent.pressedMouseButtons & 1 != 0
         let escape = CGEventSource.keyState(.combinedSessionState, key: 0x35)
-        switch state.tick(now: now, buttonDown: buttonDown, escape: escape, shown: shown()) {
+        var nextState = state
+        let outcome = nextState.tick(now: now, buttonDown: buttonDown, escape: escape, shown: shown())
+        if nextState != state { state = nextState }
+        switch outcome {
         case .none: break
         case .landed:
             stopClock()

@@ -66,7 +66,8 @@ func runChromiumFaviconTests(root: URL) {
     check(spin { icons.image(for: regularPage, isPrivate: false) != nil }, "a declared icon is loaded for its page")
     check(isColor(icons.image(for: "http://127.0.0.1:\(a.port)/other", isPrivate: false), red: true), "the icon belongs to the page's origin and is the declared one")
     check(a.paths == ["/icon.png"], "only the declared icon was requested")
-    check(files(in: diskDirectory).count == 1, "a regular window stores the icon on disk")
+    // The file is written on the disk queue, off the main thread.
+    check(spin { files(in: diskDirectory).count == 1 }, "a regular window stores the icon on disk")
     let restarted = ChromiumFavicons(disk: FaviconDiskStore(directory: diskDirectory))
     check(spin { restarted.image(for: regularPage, isPrivate: false) != nil } && isColor(restarted.image(for: regularPage, isPrivate: false), red: true), "a restarted app shows the stored icon before the page loads")
     check(restarted.image(for: "http://127.0.0.1:\(b.port)/", isPrivate: false) == nil, "another origin has no stored icon")
@@ -77,6 +78,7 @@ func runChromiumFaviconTests(root: URL) {
     check(spin { icons.image(for: fallbackPage, isPrivate: false) != nil } && isColor(icons.image(for: fallbackPage, isPrivate: false), green: true), "a page with no declared icon falls back to /favicon.ico")
 
     // Private windows keep icons in memory only: nothing on disk, invisible to regular sidebars.
+    _ = spin { files(in: diskDirectory).count == 2 }
     let storedBefore = files(in: diskDirectory)
     let privatePage = "http://127.0.0.1:\(b.port)/private"
     icons.declare(browser: 3, page: privatePage, icons: ["http://127.0.0.1:\(b.port)/icon.png"], isPrivate: true)

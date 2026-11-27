@@ -29,21 +29,29 @@ final class FaviconDiskStore {
 
     func image(for origin: WebOrigin) -> CGImage? {
         let url = file(for: origin)
-        guard let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-              now().timeIntervalSince(modified) < Self.lifetime,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              CGImageSourceGetCount(source) == 1,
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int,
-              max(width, height) <= FaviconRules.renderPixels else { return nil }
+        guard isFresh(url), let source = CGImageSourceCreateWithURL(url as CFURL, nil), Self.isSmallSingleImage(source) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     /// The stored PNG as written (already bounded to `renderPixels`), or nil when absent, expired or not a single small image.
-    /// Same validity rules as `image(for:)`.
+    /// Same validity rules as `image(for:)`; the file is read once and only its header is checked (no decode).
     func pngData(for origin: WebOrigin) -> Data? {
-        guard image(for: origin) != nil else { return nil }
-        return try? Data(contentsOf: file(for: origin))
+        let url = file(for: origin)
+        guard isFresh(url), let data = try? Data(contentsOf: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil), Self.isSmallSingleImage(source) else { return nil }
+        return data
+    }
+
+    private func isFresh(_ url: URL) -> Bool {
+        guard let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return false }
+        return now().timeIntervalSince(modified) < Self.lifetime
+    }
+
+    private static func isSmallSingleImage(_ source: CGImageSource) -> Bool {
+        guard CGImageSourceGetCount(source) == 1,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int else { return false }
+        return max(width, height) <= FaviconRules.renderPixels
     }
 
     func store(_ image: CGImage, for origin: WebOrigin) {

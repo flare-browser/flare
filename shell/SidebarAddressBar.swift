@@ -167,8 +167,17 @@ struct ChromiumExtensionButtons: View {
 
 struct ChromiumExtensionIcon: View {
     let item: ChromiumSidebarSnapshot.Extension
+    /// Decoded icons by their base64 text: the sidebar redraws often and the same few icons were decoded on every pass.
+    @MainActor private static var decoded: [String: NSImage] = [:]
+    @MainActor private static func image(_ text: String) -> NSImage? {
+        if let hit = decoded[text] { return hit }
+        guard let data = Data(base64Encoded: text), let image = NSImage(data: data) else { return nil }
+        if decoded.count >= 64 { decoded.removeAll() }
+        decoded[text] = image
+        return image
+    }
     var body: some View {
-        if let text = item.icon, let data = Data(base64Encoded:text), let image = NSImage(data:data) {
+        if let text = item.icon, let image = Self.image(text) {
             Image(nsImage:image).resizable().interpolation(.high).frame(width:16,height:16)
         } else {
             Image(systemName:"puzzlepiece.extension").font(.system(size:13))

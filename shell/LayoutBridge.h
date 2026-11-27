@@ -17,6 +17,10 @@ char* FlareLayoutExecute(void* connection, const uint8_t* request, intptr_t coun
 bool FlareLayoutQuickWindowHotKeyStart(void* connection, bool simulated, void (*fire)(void));
 void FlareLayoutQuickWindowHotKeyStop(void* connection);
 void FlareLayoutFreeString(char* response);
+// Runtime checks only: main-thread work counters (layout requests, sidebar and top strip updates) as JSON; free with
+// FlareLayoutFreeString. `native` adds the shell's own counts to the report.
+char* FlareLayoutPerfCounters(const char* native);
+void FlarePerfCount(int32_t counter, uint64_t nanoseconds);
 // The address a new window's first tab loads: Chromium's new tab page, or Flare's Incognito page for a private window (the
 // off-the-record profile refuses chrome://new-tab-page/). Free with FlareLayoutFreeString.
 char* FlareLayoutNewTabAddress(bool is_private);

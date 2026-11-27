@@ -169,7 +169,7 @@ enum Palette {
         func add(_ kind: PaletteKind, id: String, title: String, subtitle: String, action: BrowserAction, keywords: String = "", url: String = "", shortcut: String? = nil) {
             candidates.append((PaletteResult(id: "\(kind.rawValue):\(id)", kind: kind, title: title, subtitle: subtitle,
                                              shortcut: shortcut ?? (kind == .command ? action.shortcutHint : nil), action: action),
-                               [(SearchText.fold(title), 3), (SearchText.fold(keywords), 2), (SearchText.fold(url), 1)]))
+                               [(SearchText.foldCached(title), 3), (SearchText.foldCached(keywords), 2), (SearchText.foldCached(url), 1)]))
         }
 
         for command in sources.extensionCommands {
@@ -252,21 +252,24 @@ enum Palette {
         // History and archive only when they add something an open tab doesn't.
         var seenURLs = openURLs
         var archivedHits = 0
+        // The query is split once and each entry's fields are folded once per launch, not once per entry per keystroke.
         for entry in m.archive.reversed() where archivedHits < 6 {
-            guard SearchText.matches(text, in: [entry.title, entry.url]) else { continue }
+            let url = SearchText.foldCached(entry.url)
+            guard SearchText.matches(tokens: tokens, folded: [SearchText.foldCached(entry.title), url]) else { continue }
             archivedHits += 1
             let r = PaletteResult(id: "archived:\(entry.id.uuidString)", kind: .archived, title: entry.displayTitle,
                                   subtitle: "\(entry.workspaceName) · \(entry.url)", shortcut: nil, action: .restoreArchived(entry.id))
-            ranked.append((r, (score([(SearchText.fold(entry.displayTitle), 3), (SearchText.fold(entry.url), 1)]) ?? 1) + PaletteKind.archived.bias))
+            ranked.append((r, (score([(SearchText.foldCached(entry.displayTitle), 3), (url, 1)]) ?? 1) + PaletteKind.archived.bias))
             seenURLs.insert(entry.url)
         }
         var historyHits = 0
         for entry in sources.history.reversed() where historyHits < 6 {
-            guard !seenURLs.contains(entry.url), SearchText.matches(text, in: [entry.title, entry.url]), let url = URL(string: entry.url) else { continue }
+            guard !seenURLs.contains(entry.url), SearchText.matches(tokens: tokens, folded: [SearchText.foldCached(entry.title), SearchText.foldCached(entry.url)]),
+                  let url = URL(string: entry.url) else { continue }
             historyHits += 1
             let r = PaletteResult(id: "history:\(entry.id.uuidString)", kind: .history, title: entry.displayTitle,
                                   subtitle: entry.url, shortcut: nil, action: .openInNewTab(url))
-            ranked.append((r, (score([(SearchText.fold(entry.displayTitle), 3), (SearchText.fold(entry.url), 1)]) ?? 1) + PaletteKind.history.bias))
+            ranked.append((r, (score([(SearchText.foldCached(entry.displayTitle), 3), (SearchText.foldCached(entry.url), 1)]) ?? 1) + PaletteKind.history.bias))
         }
 
         out = ranked.enumerated().sorted { a, b in

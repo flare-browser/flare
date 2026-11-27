@@ -34,8 +34,8 @@ func runEmptyWindowTests() {
     check(top.count > 1 && top[1].prefix(4200).contains(".background(ChromiumWindowDragArea())"), "window drag: the sidebar's top row (beside the traffic lights) moves the window")
     let native = ewSource("shell/NativeShell.mm")
     let bridge = ewSource("shell/LayoutBridge.swift")
-    check(bridge.contains("if request.operation == .updateTab { store.saveSoon(next) } else { try store.save(next) }")
-          && bridge.contains("document = next\n                store.saveSoon(next)") && bridge.contains("store.flush()"),
+    check(bridge.contains("if request.operation == .updateTab { store.saveSoon(next, sanitized: true) } else { try store.save(next, sanitized: true) }")
+          && bridge.contains("document = next\n                store.saveSoon(next, sanitized: true)") && bridge.contains("store.flush()"),
           "perf: tab activity and page titles are saved later off the main thread; structural changes save at once; quit and window close flush")
     check(native.contains("if (browsers_.size() == 1 && !quitInProgress && ![self.workspaceReply[@\"selectedPage\"] isEqual:record]) {\n    NSDictionary* info = [self layout:@\"pageInfo\""),
           "perf: a page event asks the layout about the page only when the window must select it, not on every title change")

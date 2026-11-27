@@ -492,7 +492,10 @@ func frameScript(_ url: String) -> String { frameOwner.request("boostStyle", fra
 check(frameScript("http://127.0.0.1:8080/page").contains("rgb(1,2,3)") && !frameScript("http://127.0.0.1:8080/page").contains("rgb(4,5,6)"), "the main frame gets only its own origin's Site Style")
 check(frameScript("http://localhost:8080/frame").contains("rgb(4,5,6)") && !frameScript("http://localhost:8080/frame").contains("rgb(1,2,3)"), "a cross-origin subframe gets its own origin's Site Style")
 check(frameScript("http://127.0.0.1:8080/pushed?route=2#x").contains("rgb(1,2,3)"), "a later same-document address of the same origin gets the same Site Style")
-check(frameScript("http://other.test/frame").contains("var table = {}") && frameScript("about:blank").contains("var table = {}"), "frames on other origins or without a web address get an empty table")
+check(frameScript("about:blank").contains("var table = {}"), "a frame without a web address gets an empty table while any site is styled")
+check(frameScript("http://other.test/frame").isEmpty, "a frame on a site this launch never styled gets no script (it can hold no Site Style to remove)")
+let unstyledOwner = Bridge(root.appendingPathComponent("frame-boosts-none"))
+check(unstyledOwner.request("boostStyle", frameWindow, ["url":"about:blank"])["script"] == nil, "with nothing styled this launch, no frame gets a script")
 // The element picker. The page only proposes a selector; the layout owner validates it like typed input.
 let pickDir = root.appendingPathComponent("picker"), pickWindow = UUID()
 let pickOwner = Bridge(pickDir)

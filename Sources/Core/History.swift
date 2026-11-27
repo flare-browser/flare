@@ -12,6 +12,24 @@ enum SearchText {
 
     static func fold(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
 
+    /// `fold`, remembered: the command bar folds the same titles and addresses (every tab, command and Archive entry) on each
+    /// keystroke. Bounded; the table is emptied when it fills.
+    static func foldCached(_ text: String) -> String {
+        foldLock.lock(); defer { foldLock.unlock() }
+        if let folded = foldTable[text] { return folded }
+        if foldTable.count >= 60_000 { foldTable.removeAll(keepingCapacity: true) }
+        let folded = fold(text)
+        foldTable[text] = folded
+        return folded
+    }
+    private static let foldLock = NSLock()
+    nonisolated(unsafe) private static var foldTable: [String: String] = [:]
+
+    /// `matches` for tokens already taken from the query (`tokens`), on fields already folded.
+    static func matches(tokens wanted: [String], folded fields: [String]) -> Bool {
+        wanted.allSatisfy { token in fields.contains { $0.contains(token) } }
+    }
+
     /// True when every token of `query` appears in at least one of the fields. An empty query matches everything.
     static func matches(_ query: String, in fields: [String]) -> Bool {
         let wanted = tokens(query)

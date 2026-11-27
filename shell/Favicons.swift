@@ -67,7 +67,12 @@ final class ChromiumFavicons {
             if isPrivate { for key in ChromiumFaviconRules.cacheKeys(for: origin) { self.priv.set(image, for: key) } }
             else {
                 for key in ChromiumFaviconRules.cacheKeys(for: origin) { self.regular.set(image, for: key) }
-                self.disk?.store(icon.image, for: origin)
+                // PNG encoding, the file write and the periodic prune run on the disk queue, never on the main thread.
+                if let disk = self.disk {
+                    nonisolated(unsafe) let store = disk
+                    nonisolated(unsafe) let picture = icon.image
+                    Self.diskQueue.async { store.store(picture, for: origin) }
+                }
             }
             NotificationCenter.default.post(name: Self.didChange, object: self)
         }
@@ -85,7 +90,9 @@ final class ChromiumFavicons {
     func image(for address: String?, isPrivate: Bool) -> NSImage? {
         guard let address, let origin = WebOrigin(url: URL(string: address)) else { return nil }
         if memoRevision != revision { memo.removeAll(); memoRevision = revision }
-        let memoKey = (isPrivate ? "p|" : "r|") + address
+        // Keyed by origin, not by address: every page of a site shares one entry, so the table stays small and a sidebar
+        // of many pages from one site does one lookup.
+        let memoKey = (isPrivate ? "p|" : "r|") + origin.description
         if let hit = memo[memoKey] { return hit }
         let keys = ChromiumFaviconRules.cacheKeys(for: origin)
         if isPrivate {

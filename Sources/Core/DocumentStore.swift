@@ -49,6 +49,7 @@ final class DocumentStore<Document: VersionedDocument> {
     private let lock = NSLock()
     /// The newest document waiting for a deferred write (`saveSoon`), and whether a write for it is scheduled.
     private var pending: Document?
+    private var pendingSanitized = false
     private var pendingScheduled = false
 
     init(directory: URL) { self.directory = directory }
@@ -78,17 +79,20 @@ final class DocumentStore<Document: VersionedDocument> {
 
     /// Writes the document now; returns where an unreadable previous file was kept, if this write replaced one. A deferred
     /// write still waiting is dropped: the document saved here is the newer one.
+    /// `sanitized`: the caller has just validated `document` (it is the result of `sanitized()`), so the write does not
+    /// validate it a second time.
     @discardableResult
-    func save(_ document: Document) throws -> URL? {
+    func save(_ document: Document, sanitized: Bool = false) throws -> URL? {
         lock.lock(); pending = nil; lock.unlock()
-        return try writer.sync { try write(document) }
+        return try writer.sync { try write(document, sanitized: sanitized) }
     }
 
     /// For frequent, low-stakes changes (tab activity times, page titles and addresses): the newest document is written on a
     /// background queue at most once per `delay`, instead of on every change on the main thread. `flush()` writes it at once.
-    func saveSoon(_ document: Document, delay: TimeInterval = 0.4) {
+    func saveSoon(_ document: Document, delay: TimeInterval = 0.4, sanitized: Bool = false) {
         lock.lock()
         pending = document
+        pendingSanitized = sanitized
         let schedule = !pendingScheduled
         pendingScheduled = true
         lock.unlock()
@@ -105,13 +109,14 @@ final class DocumentStore<Document: VersionedDocument> {
     private func writePending() {
         lock.lock()
         let document = pending
+        let sanitized = pendingSanitized
         pending = nil
         pendingScheduled = false
         lock.unlock()
-        if let document { _ = try? write(document) }
+        if let document { _ = try? write(document, sanitized: sanitized) }
     }
 
-    private func write(_ document: Document) throws -> URL? {
+    private func write(_ document: Document, sanitized: Bool = false) throws -> URL? {
         var preserved: URL?
         if FileManager.default.fileExists(atPath: fileURL.path), StoreFiles.signature(of: fileURL) != lastWritten {
             lastWritten = nil
@@ -128,7 +133,7 @@ final class DocumentStore<Document: VersionedDocument> {
             }
         }
         lastWritten = nil
-        try StoreFiles.write(try FlareJSON.encoder().encode(document.sanitized()), to: fileURL)
+        try StoreFiles.write(try FlareJSON.encoder().encode(sanitized ? document : document.sanitized()), to: fileURL)
         lastWritten = StoreFiles.signature(of: fileURL)
         return preserved
     }

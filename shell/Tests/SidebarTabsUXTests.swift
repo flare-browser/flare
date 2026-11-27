@@ -121,7 +121,7 @@ private func sidebarTabsWiringTests() {
     // the loading line takes the Space accent.
     check(view.contains("ChromiumLoadingLine(accent:model.spaceAccent)"), "the page bar's loading line uses the Space accent")
     // the loading line's sweep ends with the line: a repeatForever transaction outlived it and re-rendered the idle sidebar every frame.
-    check(view.contains("TimelineView(.animation(minimumInterval: nil, paused: reduced))") && !view.contains("repeatForever"),
+    check(view.contains("TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduced))") && !view.contains("repeatForever"),
           "the loading line animates from a timeline that stops when the line is removed")
     // no empty tooltip, and a disabled delete says why.
     check(view.contains(".help(folder.name)") && view.contains("ChromiumSpaceDeletion.lastSpaceNotice : "), "folder tooltips are never empty and Delete Space explains itself")

@@ -33,6 +33,8 @@ private final class ChromiumLayoutOwner {
     var savedProfiles: [UUID: UUID] = [:]
     /// Tab order before the last Tidy Tabs in each Space, for one Undo. Kept for this launch only.
     var tidyUndo: [UUID: ChromiumTidyUndo] = [:]
+    /// Origins this launch sent Site Style CSS to: only their pages can hold styles that a change must remove.
+    var boostStyledOrigins = Set<String>()
     lazy var preferenceStore = DocumentStore<ChromiumPreferences>(directory: directory)
     /// Flare's own settings document in this data root. The Chromium preview reads and writes only its Powerups and
     /// assistant fields; an unreadable file is preserved by the store on the next save.
@@ -67,8 +69,8 @@ private final class ChromiumLayoutOwner {
         var next = document
         try change(&next.layout)
         next.splits = next.splits.reconciled(with: next.layout)
-        next = next.sanitized()
-        try store.save(next)
+        next = next.sanitized(reusing: document)
+        try store.save(next, sanitized: true)
         document = next
         NotificationCenter.default.post(name: Notification.Name("FlareChromiumLayoutDidChange"), object: nil)
     }
@@ -524,10 +526,16 @@ private final class ChromiumLayoutOwner {
             catch { fputs("Flare: window selection after Space delete not saved: \(error.localizedDescription)\n", stderr) }
         }
     }
+    /// One store per window, kept for the launch: a new store forgot its last write and re-read and re-checked the file
+    /// before every save.
     func selectionStore(_ id: UUID) -> DocumentStore<WindowSelectionDocument> {
-        DocumentStore(directory: directory.appendingPathComponent("windows", isDirectory: true)
+        if let store = selectionStores[id] { return store }
+        let store = DocumentStore<WindowSelectionDocument>(directory: directory.appendingPathComponent("windows", isDirectory: true)
             .appendingPathComponent(id.uuidString, isDirectory: true))
+        selectionStores[id] = store
+        return store
     }
+    private var selectionStores: [UUID: DocumentStore<WindowSelectionDocument>] = [:]
 
     func execute(_ request: ChromiumLayoutRequest) throws -> ChromiumLayoutReply {
         if let loadProblem { throw ChromiumLayoutFailure(code: "unreadable", message: "The shared layout cannot be read: \(loadProblem). The original file was not changed.") }
@@ -1185,27 +1193,29 @@ private final class ChromiumLayoutOwner {
             // presentation. Retain those shared facts for auto-archive.
             var next = document
             next.layout = layout
-            next = next.sanitized()
+            next = next.sanitized(reusing: document)
             if next != document {
                 // Only activity times changed: written a moment later on a background queue (`saveSoon`), not on every switch.
                 document = next
-                store.saveSoon(next)
+                store.saveSoon(next, sanitized: true)
             }
         } else if layout != original {
             var next = document
             next.layout = layout
             if let movedSplit { next.splits = next.splits.reassigning(movedSplit.group, to: movedSplit.workspace) ?? next.splits }
             next.splits = next.splits.reconciled(with: layout)
-            next = next.sanitized()
+            next = next.sanitized(reusing: document)
             // Save shared facts before publishing them. A failed save leaves
             // every connected window on the previous document. A page's new title or address (every navigation) is
             // written a moment later on a background queue instead.
-            if request.operation == .updateTab { store.saveSoon(next) } else { try store.save(next) }
+            if request.operation == .updateTab { store.saveSoon(next, sanitized: true) } else { try store.save(next, sanitized: true) }
             document = next
             // A deleted Space must not stay selected in the other windows: they move to the deleting window's Space
             // before the change is announced, so their refresh never sees a dangling selection.
             if request.operation == .deleteWorkspace { reconcileOtherWindows(except: window, fallback: nextSelection.workspace) }
-            NotificationCenter.default.post(name:NSNotification.Name("FlareChromiumLayoutDidChange"),object:nil)
+            // updateTab (a page's new title or address) is marked so windows can redraw without a full reconciliation.
+            NotificationCenter.default.post(name:NSNotification.Name("FlareChromiumLayoutDidChange"),object:nil,
+                                            userInfo: request.operation == .updateTab ? ["metadata": true] : nil)
             windows[window] = nextSelection
             do { if nextSelection != selection { try selectionStore(window).save(nextSelection) } }
             catch {
@@ -1709,9 +1719,16 @@ private final class ChromiumLayoutOwner {
         case .boostStyle:
             // The page script re-checks its own origin, so a stale script applies nothing elsewhere. With Site Styles switched
             // off globally the table is empty, so the same script removes whatever it applied earlier.
-            guard settings.boostsEnabled, case .success(let boosts) = boostState, let url = request.url.flatMap(URL.init(string:)),
-                  let origin = WebOrigin(url: url)?.description else { return ChromiumLayoutReply(ok: true, script: BoostScript.source(table: [:])) }
+            // Only this reply puts Site Style CSS in a page, so a site this launch never styled has nothing to remove: no script
+            // is sent for it (most frames of most pages), instead of an empty table run in every frame after every load.
+            let origin = request.url.flatMap(URL.init(string:)).flatMap { WebOrigin(url: $0)?.description }
+            guard settings.boostsEnabled, case .success(let boosts) = boostState, let origin else {
+                let styled = origin.map(boostStyledOrigins.contains) ?? !boostStyledOrigins.isEmpty
+                return ChromiumLayoutReply(ok: true, script: styled ? BoostScript.source(table: [:]) : nil)
+            }
             let entries = boosts.boosts.filter { $0.origin == origin && $0.appliesStyle }.map { BoostScript.Entry(id: $0.id.uuidString, css: $0.css) }
+            if entries.isEmpty, !boostStyledOrigins.contains(origin) { return ChromiumLayoutReply(ok: true) }
+            boostStyledOrigins.insert(origin)
             return ChromiumLayoutReply(ok: true, script: BoostScript.source(table: entries.isEmpty ? [:] : [origin: entries]))
         case .boostScripts:
             // Every Site Style whose JavaScript runs; empty (so native code removes every registration) when Site Styles are off.
@@ -2397,11 +2414,51 @@ public func flareLayoutQuickWindowHotKeyStop(_ handle: UnsafeMutableRawPointer?)
 
 @_cdecl("FlareLayoutExecute")
 public func flareLayoutExecute(_ handle: UnsafeMutableRawPointer?, _ bytes: UnsafePointer<UInt8>?, _ count: Int) -> UnsafeMutablePointer<CChar>? {
+    let started = DispatchTime.now().uptimeNanoseconds
+    let text = flareLayoutExecuteTimed(handle, bytes, count)
+    FlarePerfCounters.add(.layout, DispatchTime.now().uptimeNanoseconds - started, bytes: text.map { strlen($0) } ?? 0)
+    return text
+}
+
+/// Runtime checks: how much main-thread work the layout bridge and the sidebar views did. Counts only; never saved.
+enum FlarePerfCounters {
+    enum Kind: Int32, CaseIterable { case layout = 0, sidebarUpdate, stripUpdate, refresh, workspaceRefresh, script, pageResize }
+    nonisolated(unsafe) static var counts = [Int](repeating: 0, count: Kind.allCases.count)
+    nonisolated(unsafe) static var nanos = [UInt64](repeating: 0, count: Kind.allCases.count)
+    nonisolated(unsafe) static var replyBytes = 0
+    static func add(_ kind: Kind, _ ns: UInt64, bytes: Int = 0) {
+        counts[Int(kind.rawValue)] += 1; nanos[Int(kind.rawValue)] += ns; replyBytes += bytes
+    }
+}
+
+@_cdecl("FlarePerfCount")
+public func flarePerfCount(_ counter: Int32, _ nanoseconds: UInt64) {
+    if let kind = FlarePerfCounters.Kind(rawValue: counter) { FlarePerfCounters.add(kind, nanoseconds) }
+}
+
+@_cdecl("FlareLayoutPerfCounters")
+public func flareLayoutPerfCounters(_ native: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
+    var usage = rusage(); getrusage(RUSAGE_SELF, &usage)
+    let cpu = Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) * 1000 + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1000
+    // Called on the main thread: the thread clock is the main thread's own CPU time (the process figure includes Chromium's
+    // other threads).
+    var thread = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &thread)
+    let mainCPU = Double(thread.tv_sec) * 1000 + Double(thread.tv_nsec) / 1_000_000
+    var report: [String: Any] = ["cpuMs": cpu, "mainThreadCpuMs": mainCPU, "replyBytes": FlarePerfCounters.replyBytes]
+    for kind in FlarePerfCounters.Kind.allCases {
+        report["\(kind)Count"] = FlarePerfCounters.counts[Int(kind.rawValue)]
+        report["\(kind)Ms"] = Double(FlarePerfCounters.nanos[Int(kind.rawValue)]) / 1_000_000
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: report) else { return nil }
+    return strdup(String(decoding: data, as: UTF8.self))
+}
+
+private func flareLayoutExecuteTimed(_ handle: UnsafeMutableRawPointer?, _ bytes: UnsafePointer<UInt8>?, _ count: Int) -> UnsafeMutablePointer<CChar>? {
     let result: ChromiumLayoutReply
     do {
         guard Thread.isMainThread else { throw ChromiumLayoutFailure(code: "thread", message: "Layout requests must run on the main thread.") }
         guard let handle, let bytes, count > 0, count <= 1_048_576 else { throw ChromiumLayoutFailure(code: "request", message: "The layout request is missing or too large.") }
-        let request = try FlareJSON.decoder().decode(ChromiumLayoutRequest.self, from: Data(bytes: bytes, count: count))
+        let request = try ChromiumLayoutWire.decoder.decode(ChromiumLayoutRequest.self, from: Data(bytes: bytes, count: count))
         let connection = Unmanaged<ChromiumLayoutConnection>.fromOpaque(handle).takeUnretainedValue()
         var reply = try connection.owner.execute(request)
         if request.sidebar == true, let model = reply.layout {
@@ -2442,8 +2499,20 @@ public func flareLayoutExecute(_ handle: UnsafeMutableRawPointer?, _ bytes: Unsa
     } catch {
         result = ChromiumLayoutReply(ok: false, error: ChromiumLayoutFailure(code: "operation", message: error.localizedDescription))
     }
-    guard let data = try? FlareJSON.encoder().encode(result), let text = String(data: data, encoding: .utf8) else { return nil }
-    return strdup(text)
+    // The reply is read by NSJSONSerialization, so its keys are not sorted (sorting was a measurable share of each reply).
+    guard let data = try? ChromiumLayoutWire.encoder.encode(result) else { return nil }
+    return data.withUnsafeBytes { raw -> UnsafeMutablePointer<CChar>? in
+        guard let text = malloc(raw.count + 1)?.assumingMemoryBound(to: CChar.self) else { return nil }
+        if let base = raw.baseAddress { memcpy(text, base, raw.count) }
+        text[raw.count] = 0
+        return text
+    }
+}
+
+/// The layout bridge's coder pair, made once (main thread only, like every request).
+enum ChromiumLayoutWire {
+    nonisolated(unsafe) static let encoder = JSONEncoder()
+    nonisolated(unsafe) static let decoder = JSONDecoder()
 }
 
 /// What the sidebar's Export Space and Import Space reach (the sidebar has only the shown Space's record; another Space's

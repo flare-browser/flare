@@ -452,8 +452,9 @@ public func flareTopStripUpdate(_ view: UnsafeMutableRawPointer?, _ bytes: Unsaf
     defer { FlarePerfCounters.add(.stripUpdate, DispatchTime.now().uptimeNanoseconds - started) }
     guard Thread.isMainThread, let view, let bytes, count > 0, count <= 4_194_304 else { return false }
     let data = Data(bytes: bytes, count: count)
-    guard let snapshot = try? JSONDecoder().decode(ChromiumSidebarSnapshot.self, from: data) else { return false }
-    let nodes = (try? JSONDecoder().decode(ChromiumTopStripExtras.self, from: data))?.splitPanes ?? []
+    guard let snapshot = ChromiumSnapshotDecoding.decode(data) else { return false }
+    // Split panes are sent only while the Space has a split.
+    let nodes = data.range(of: Data("\"splitPanes\"".utf8)) == nil ? [] : (try? JSONDecoder().decode(ChromiumTopStripExtras.self, from: data))?.splitPanes ?? []
     return MainActor.assumeIsolated {
         let host = Unmanaged<ChromiumTopStripHost>.fromOpaque(view).takeUnretainedValue()
         if host.strip.page.snapshot != snapshot { host.strip.page.snapshot = snapshot }

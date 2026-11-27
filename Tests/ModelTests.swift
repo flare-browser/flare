@@ -432,6 +432,21 @@ private func persistenceV3Tests(root: URL) {
     check(Set(clean.allTabIDs).count == clean.allTabIDs.count && clean.allTabIDs.count == 3, "colliding IDs across pages, tabs and the archive are made unique without losing entries")
     check(clean.workspaces[0].pinTree.node(shared) != nil, "the first holder keeps its identity (the folder)")
     check(clean.workspaces[0].pinTree.folderInfos.first?.name == "Folder" && clean.archive.count == 1 && clean.archive[0].workspaceName == "Workspace", "blank names are replaced; an archive entry with a bad address is dropped")
+    // Reusing an already-checked Archive (a tab switch or title change leaves it alone) gives the same model as a full check,
+    // including when a tab later takes an archived entry's identity.
+    var switched = clean
+    switched.workspaces[0].tabs[0].title = "Renamed\u{0007}"
+    check(switched.sanitized(cleanArchive: clean.archive) == switched.sanitized(), "a reused clean Archive gives the same result as a full check")
+    var stolen = clean
+    stolen.workspaces[0].tabs[0].id = clean.archive[0].id
+    let reused = stolen.sanitized(cleanArchive: clean.archive)
+    let full = stolen.sanitized()
+    check(Set(reused.allTabIDs).count == reused.allTabIDs.count && reused.archive[0].id != stolen.archive[0].id
+          && reused.workspaces == full.workspaces && reused.archive.map(\.url) == full.archive.map(\.url),
+          "a reused Archive still gives a colliding entry a new identity (a fresh one, as a full check does)")
+    var edited = clean
+    edited.archive[0].url = "javascript:2"
+    check(edited.sanitized(cleanArchive: clean.archive).archive.isEmpty, "a changed Archive is checked in full again")
 
     // A v3 file with a bad pinned item is unreadable, not half-loaded; the file is preserved on the next save.
     let bad = freshDirectory(root, "session-v3-bad")

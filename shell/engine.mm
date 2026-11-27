@@ -278,7 +278,8 @@ class BrowserClient : public CefClient,
   void OnGotFocus(CefRefPtr<CefBrowser> browser) override { UpdateNative(browser); FlareNativeFocusChanged(browser); }
   void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool, bool, bool) override { UpdateNative(browser); }
   void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& title) override {
-    UpdateNative(browser); FlareNativeTitleChanged(browser, title.ToString());
+    // Store the title first: one page update with the new title, not one with the old title and a second with the new.
+    FlareNativeTitleChanged(browser, title.ToString()); UpdateNative(browser);
   }
   void OnFaviconURLChange(CefRefPtr<CefBrowser> browser, const std::vector<CefString>& icon_urls) override {
     std::vector<std::string> urls;

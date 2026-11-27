@@ -42,6 +42,13 @@ const beacons = new Map();
 const server = http.createServer((request, response) => {
   const done = request.url.match(/^\/done\/(\d+)$/);
   if (done) { beacons.set(Number(done[1]), performance.timeOrigin + performance.now()); response.statusCode = 204; response.end(); return; }
+  // A page whose title changes every 50 ms for 4 s (an unread counter or a ticking clock), then reports it is done.
+  const churn = request.url.match(/^\/churn\/(\d+)$/);
+  if (churn) {
+    response.setHeader('Content-Type', 'text/html');
+    response.end(`<!doctype html><title>Churn 0</title><body><p>Title churn</p><script>let n=0;const t=setInterval(()=>{document.title='Churn '+(++n);if(n>=80){clearInterval(t);fetch('/done/${churn[1]}',{keepalive:true})}},50)</script>`);
+    return;
+  }
   const tab = request.url.match(/^\/tab\/(\d+)$/);
   response.setHeader('Content-Type', 'text/html');
   if (tab) {
@@ -116,7 +123,10 @@ let partial = '';
 child.stdout.on('data', chunk => {
   text += chunk; partial += chunk;
   const lines = partial.split('\n'); partial = lines.pop();
-  for (const line of lines) if (line.startsWith('FLARE_NATIVE ')) reports.emit('native', JSON.parse(line.slice('FLARE_NATIVE '.length)));
+  for (const line of lines) {
+    if (line.startsWith('FLARE_NATIVE ')) reports.emit('native', JSON.parse(line.slice('FLARE_NATIVE '.length)));
+    if (line.startsWith('FLARE_LAYOUT ')) reports.emit('layout', JSON.parse(line.slice('FLARE_LAYOUT '.length)));
+  }
 });
 child.stderr.on('data', chunk => { text += chunk; });
 const native = async command => {
@@ -127,6 +137,35 @@ const native = async command => {
   return { report, ms: performance.now() - before };
 };
 
+const layoutCommand = async request => {
+  const pending = once(reports, 'layout', { signal: AbortSignal.timeout(30000) });
+  child.stdin.write('layout ' + JSON.stringify(request) + '\n');
+  return (await pending)[0];
+};
+// An action timed until the shell has also finished the work it queued for later on the main thread: the following status
+// report runs after any refresh the action scheduled.
+const settled = async command => {
+  const before = performance.now();
+  await native(command);
+  await native('status');
+  return performance.now() - before;
+};
+const counters = async () => (await native('perf-counters')).report;
+const workload = {};
+const diff = (after, before) => Object.fromEntries(Object.keys(after).map(key => [key, round(after[key] - (before[key] ?? 0))]));
+const measure = async (name, run) => {
+  if (process.env.FLARE_PERF_VERBOSE) console.error(`phase ${name}`);
+  const before = await counters();
+  // FLARE_PERF_SAMPLE=<phase>:<file> records a 4-second /usr/bin/sample of the app during that phase (profiling only).
+  const [samplePhase, sampleFile] = (process.env.FLARE_PERF_SAMPLE ?? '').split(':');
+  const sampler = samplePhase === name ? spawn('/usr/bin/sample', [String(child.pid), '4', '-file', sampleFile], { stdio: 'ignore' }) : null;
+  if (sampler) await delay(800);
+  const started = performance.now();
+  await run();
+  if (sampler) await once(sampler, 'exit');
+  const wallMs = round(performance.now() - started);
+  workload[name] = { wallMs, ...diff(await counters(), before) };
+};
 const steps = [];
 const memory = (name) => steps.push({ step: name, ...family(child.pid) });
 let cdp, result;
@@ -156,6 +195,7 @@ try {
   // load event reaches the fixture server.
   const opened = [];
   const openStart = performance.now();
+  const openBefore = await counters();
   for (let n = 1; n <= tabCount; n++) {
     const started = performance.timeOrigin + performance.now();
     // New Tab opens the command bar and the test pipe has no "open in new tab"; a tab made over the debugger takes the
@@ -164,7 +204,9 @@ try {
     await until(() => beacons.get(n), `tab ${n} loaded`);
     opened.push(beacons.get(n) - started);
   }
+  await native('status');
   const openTotalMs = round(performance.now() - openStart);
+  workload.openTabs = { wallMs: openTotalMs, ...diff(await counters(), openBefore) };
   await delay(1000);
   memory(`after ${tabCount} more tabs opened (${tabCount + 1} tabs)`);
 
@@ -172,19 +214,77 @@ try {
   // that it ran (the harness's reply, so it includes writing that report).
   const ids = (await status()).ids;
   const selectTimes = [];
-  for (let n = 0; n < 60; n++) {
-    const id = ids[(n * 7) % ids.length];
-    const { ms } = await native('ui ' + JSON.stringify({ operation: 'select', id }));
-    selectTimes.push(ms);
-  }
+  await measure('selectTab', async () => {
+    for (let n = 0; n < 60; n++) {
+      const id = ids[(n * 7) % ids.length];
+      selectTimes.push(await settled('ui ' + JSON.stringify({ operation: 'select', id })));
+    }
+  });
   const home = (await status()).workspace;
   await native('ui ' + JSON.stringify({ operation: 'createWorkspace', name: 'Perf' }));
   const second = await until(async () => { const r = await status(); return r.workspace !== home ? r.workspace : null; }, 'second Space');
   const spaceTimes = [];
-  for (let n = 0; n < 10; n++) {
-    const { ms } = await native('ui ' + JSON.stringify({ operation: 'selectWorkspace', workspace: n % 2 ? second : home }));
-    spaceTimes.push(ms);
+  await measure('switchSpace', async () => {
+    for (let n = 0; n < 10; n++) spaceTimes.push(await settled('ui ' + JSON.stringify({ operation: 'selectWorkspace', workspace: n % 2 ? second : home })));
+  });
+  await settled('ui ' + JSON.stringify({ operation: 'selectWorkspace', workspace: home }));
+  // Sidebar hide/show: 10 toggles, each given time for its slide to finish.
+  await measure('sidebarToggle', async () => {
+    for (let n = 0; n < 10; n++) { await settled('toggle'); await delay(250); }
+    await native('status');
+  });
+  // Title churn: the harness sets the tab's title 80 times, 25 ms apart (a background page's own timers are throttled).
+  const churnTab = async (n, label) => {
+    await cdp.send('Target.createTarget', { url: `${origin}/tab/${n}` });
+    await until(() => beacons.get(n), `churn tab ${n} loaded`);
+    const target = await until(async () => (await cdp.targets()).find(t => t.type === 'page' && t.url === `${origin}/tab/${n}`), 'churn target');
+    const churnSession = await cdp.attach(target.targetId);
+    await native('status');
+    await measure(label, async () => {
+      // Set without waiting for the page's answer, so a busy renderer does not stall the clock; the status report after waits.
+      for (let tick = 1; tick <= 80; tick++) {
+        cdp.send('Runtime.evaluate', { expression: `document.title = 'Unread (${tick})'` }, churnSession).catch(() => {});
+        await delay(25);
+      }
+      await until(async () => (await cdp.evaluate(churnSession, 'document.title')) === 'Unread (80)', 'last churn title', 30000);
+      await native('status');
+    });
+  };
+  await churnTab(9001, 'titleChurn');
+
+  // Command bar typing: each keystroke's query, one after another.
+  const typed = 'quick brown fox paragraph';
+  const typeTimes = [];
+  const typeAll = async () => { for (let n = 1; n <= typed.length; n++) typeTimes.push(await settled('command-bar 0 ' + typed.slice(0, n))); };
+  await measure('commandBarTyping', typeAll);
+  workload.commandBarTyping.perKeystroke = stats(typeTimes.splice(0));
+
+  // A long-used browser: 3,000 pages in the Archive (written through the layout, as closing Quick Windows does).
+  const layoutWindow = (await status()).layoutWindow;
+  const seedStart = performance.now();
+  for (let n = 0; n < 3000; n++) {
+    await layoutCommand({ operation: 'archiveQuickWindow', window: layoutWindow, url: `https://example${n % 97}.test/article/${n}?ref=perf`,
+      title: `Archived article ${n} about topic ${n % 37}` });
   }
+  const seedMs = round(performance.now() - seedStart);
+  const archiveSelect = [];
+  await measure('selectTabWithArchive', async () => {
+    for (let n = 0; n < 30; n++) archiveSelect.push(await settled('ui ' + JSON.stringify({ operation: 'select', id: ids[(n * 5) % ids.length] })));
+  });
+  workload.selectTabWithArchive.perAction = stats(archiveSelect);
+  workload.selectTabWithArchive.seededArchive = 3000; workload.selectTabWithArchive.seedMs = seedMs;
+  await churnTab(9002, 'titleChurnWithArchive');
+  await measure('commandBarTypingWithArchive', typeAll);
+  workload.commandBarTypingWithArchive.perKeystroke = stats(typeTimes.splice(0));
+
+  // A second window open: page events in one window must not redraw the other.
+  try {
+    // Tabs ▸ Open in New Window: a second normal window on this Space showing that page's address.
+    const record = (await status()).bindings.at(-1).record;
+    await native('ui ' + JSON.stringify({ operation: 'openInNewWindow', record }));
+    await until(async () => (await native('status')).report.filter(w => w.layoutWindow).length >= 2, 'second window registered', 15000);
+    await churnTab(9003, 'titleChurnTwoWindows');
+  } catch (error) { workload.titleChurnTwoWindows = { skipped: error.message }; }
   await delay(1000);
   memory('after sidebar actions (60 tab selections, 10 Space switches)');
   // Either exercise the normal policy after a real idle interval, or force all eligible idle tabs to unload.
@@ -216,8 +316,10 @@ try {
         : `one default-policy sweep after ${policyIdleSeconds} seconds idle` },
     memory: steps.map(step => ({ ...step, definition: 'resident size summed over the app and its descendants; shared pages can be counted in multiple processes' })),
     tabsAtEnd: finalStatus?.ids?.length,
+    workload,
   };
 } finally {
+  if (process.env.FLARE_PERF_LOG) await fs.writeFile(process.env.FLARE_PERF_LOG, text);
   child.stdin.write('quit\n');
   const closed = await Promise.race([exited, delay(15000).then(() => null)]);
   if (!closed) { child.kill('SIGKILL'); await exited; }
@@ -236,5 +338,10 @@ console.log(cell('Sidebar select tab (median / p95 / max)', 46) + `${result.side
 console.log(cell('Sidebar switch Space (median / p95 / max)', 46) + `${result.sidebarActions.switchSpace.medianMs} / ${result.sidebarActions.switchSpace.p95Ms} / ${result.sidebarActions.switchSpace.maxMs} ms (n=${result.sidebarActions.switchSpace.count})`);
 for (const step of result.memory) console.log(cell(`Memory ${step.step}`, 46) + `${step.megabytes} MB in ${step.processes} processes`);
 await fs.mkdir(path.join(project, 'build'), { recursive: true });
-await fs.writeFile(path.join(project, 'build/chromium-perf.json'), JSON.stringify(result, null, 2) + '\n');
-console.log('\nWrote build/chromium-perf.json');
+for (const [name, w] of Object.entries(result.workload)) {
+  if (w.skipped) { console.log(cell(`Workload ${name}`, 46) + `skipped: ${w.skipped}`); continue; }
+  console.log(cell(`Workload ${name}`, 46) + `${w.wallMs} ms wall, ${w.mainThreadCpuMs} ms main-thread CPU, ${w.layoutCount} layout calls (${w.layoutMs} ms), ${w.refreshCount} refreshes (${w.refreshMs} ms), ${w.sidebarUpdateCount} sidebar updates, ${w.scriptCount} scripts`);
+}
+const output = process.env.FLARE_PERF_OUTPUT || path.join(project, 'build/chromium-perf.json');
+await fs.writeFile(output, JSON.stringify(result, null, 2) + '\n');
+console.log(`\nWrote ${output}`);

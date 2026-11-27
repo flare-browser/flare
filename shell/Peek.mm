@@ -194,7 +194,10 @@ void LayoutPeek() {
   dimView.frame = root.bounds;
   cardView.frame = card;
   shadowView.frame = card;
-  shadowView.layer.shadowPath = CGPathCreateWithRoundedRect(shadowView.bounds, kPeekRadius, kPeekRadius, nullptr);
+  // The layer retains the path; release this reference (it leaked one path per layout pass).
+  CGPathRef shadowPath = CGPathCreateWithRoundedRect(shadowView.bounds, kPeekRadius, kPeekRadius, nullptr);
+  shadowView.layer.shadowPath = shadowPath;
+  CGPathRelease(shadowPath);
   const CGFloat x = NSMaxX(card) + MAX(4, (size.width - NSMaxX(card) - kPeekButton) / 2);
   const CGFloat top = size.height - kPeekTopInset - kPeekButton;
   closeButton.frame = NSMakeRect(x, top, kPeekButton, kPeekButton);

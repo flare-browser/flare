@@ -10,8 +10,12 @@ struct SharedBrowserDocument: VersionedDocument {
     /// Older per-window sessions already incorporated into this document. Stored with the content atomically.
     var importedWindows: [UUID] = []
 
-    func sanitized() -> SharedBrowserDocument {
-        let clean = layout.sanitized()
+    func sanitized() -> SharedBrowserDocument { sanitized(reusing: nil) }
+
+    /// `previous` is a document this function already returned (the one in memory): its Archive is not checked again
+    /// while it is unchanged (see `BrowserModel.sanitized(cleanArchive:)`).
+    func sanitized(reusing previous: SharedBrowserDocument?) -> SharedBrowserDocument {
+        let clean = layout.sanitized(cleanArchive: previous?.layout.archive)
         var seen = Set<UUID>()
         return SharedBrowserDocument(layout: clean, splits: splits.reconciled(with: clean), importedWindows: importedWindows.filter { seen.insert($0).inserted })
     }

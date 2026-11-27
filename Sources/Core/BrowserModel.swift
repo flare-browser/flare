@@ -548,7 +548,13 @@ struct BrowserModel: Codable, Equatable {
 
     /// Re-validates every field, whether from memory or disk. Identity collisions keep the first holder's identity and
     /// give later entries fresh IDs, so no saved page is lost to a collision.
-    func sanitized() -> BrowserModel {
+    func sanitized() -> BrowserModel { sanitized(cleanArchive: nil) }
+
+    /// `cleanArchive` is an Archive this function already returned. When this model still holds that same Archive (a tab
+    /// switch or a title change leaves it alone), its entries keep their checked addresses and titles and only their
+    /// identities are checked again: the Archive holds up to 10,000 entries, and re-parsing every address on each change
+    /// was most of the cost of a tab switch.
+    func sanitized(cleanArchive: [ArchivedTab]?) -> BrowserModel {
         var workspaceIDs = Set<UUID>()
         var tabIDs = Set<UUID>()
         func unique(_ id: UUID, in set: inout Set<UUID>) -> UUID {
@@ -590,13 +596,21 @@ struct BrowserModel: Codable, Equatable {
                                  selectedID: ws.selectedID, pinTree: tree, tabs: tabs, favorites: favorites, glyph: ws.glyph,
                                  topics: TabTopic.reconciled(ws.topics, tabs: tabs)))
         }
-        let archived: [ArchivedTab] = archive.compactMap { entry in
+        let archived: [ArchivedTab]
+        if let cleanArchive, cleanArchive == archive {
+            var kept = archive
+            for index in kept.indices {
+                let id = unique(kept[index].id, in: &tabIDs)
+                if id != kept[index].id { kept[index].id = id }
+            }
+            archived = kept
+        } else { archived = archive.compactMap { entry in
             guard let url = SessionSanitizer.persistableURL(URL(string: entry.url)) else { return nil }
             return ArchivedTab(id: unique(entry.id, in: &tabIDs), url: url, title: SessionSanitizer.cleanTitle(entry.title),
                                archivedAt: entry.archivedAt, lastActiveAt: entry.lastActiveAt, workspaceID: entry.workspaceID,
                                workspaceName: SessionSanitizer.cleanName(entry.workspaceName) ?? "Workspace", reason: entry.reason,
                                customTitle: entry.customTitle.flatMap { SessionSanitizer.cleanName($0) })
-        }
+        } }
 
         var model = out.isEmpty ? BrowserModel.fresh() : BrowserModel(selectedWorkspaceID: selectedWorkspaceID, workspaces: out)
         if model.workspace(model.selectedWorkspaceID) == nil { model.selectedWorkspaceID = model.workspaces[0].id }

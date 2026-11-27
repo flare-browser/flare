@@ -27,6 +27,14 @@
 #import "PageDevTools.h"
 #import "EngineExports.h"
 #import "PanelFind.h"
+#include <time.h>
+// Runtime checks: times a block of main-thread work into the layout's perf counters (FlareLayoutPerfCounters).
+struct FlarePerfScope {
+  int32_t kind; uint64_t start;
+  explicit FlarePerfScope(int32_t k) : kind(k), start(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) {}
+  ~FlarePerfScope() { FlarePerfCount(kind, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start); }
+};
+template <class T> static T FlareCountedScript(T script) { FlarePerfCount(5, 0); return script; }
 NSWindow* FlareNativeWindowForBrowser(CefRefPtr<CefBrowser> browser) {
   id handle = (__bridge id)browser->GetHost()->GetWindowHandle();
   if ([handle isKindOfClass:NSView.class]) return [(NSView*)handle window];
@@ -115,7 +123,9 @@ std::set<int> canceledPeerCloses;
 // When each page was last on screen (CFAbsoluteTime), for the idle sweep.
 std::map<int, double> lastShown;
 std::vector<CefRefPtr<CefBrowser>>* creationCollector = nullptr;
-void ScheduleWorkspaceRefresh();
+// metadataOnly: only saved page titles or addresses changed (every navigation); the windows redraw their sidebars but skip
+// the per-page and split reconciliation a structural change needs.
+void ScheduleWorkspaceRefresh(bool metadataOnly = false);
 // Flare's blank-page loads use chrome://new-tab-page/ (chrome://newtab/ is refused for non-regular profile types and logs an
 // error). Both spellings, and the untrusted frame's, still mean a blank tab when a page reports its address.
 static BOOL IsNewTabAddress(NSString* url) {
@@ -189,7 +199,7 @@ void ApplyBoostsToFrame(CefRefPtr<CefFrame> frame) {
   NSDictionary* reply = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:text length:strlen(text)] options:0 error:nil];
   FlareLayoutFreeString(text);
   NSString* script = reply[@"script"];
-  if ([script isKindOfClass:NSString.class]) frame->ExecuteJavaScript(script.UTF8String, frame->GetURL(), 0);
+  if ([script isKindOfClass:NSString.class]) frame->ExecuteJavaScript(FlareCountedScript(script.UTF8String), frame->GetURL(), 0);
 }
 // Every frame of the page, the main frame and (up to this many) subframes, each matched on its own address.
 constexpr size_t kMaxBoostFrames = 128;
@@ -261,6 +271,8 @@ NSMutableDictionary<NSNumber*, FlarePendingPage*>* pendingPages;
 - (void)arrange;
 // The width the sidebar is drawn at while it slides (embedded windows); `sidebarWidth` is always the target.
 @property(nonatomic) CGFloat shownWidth;
+// The sidebar width the page was last laid out beside (-1 before the first layout).
+@property(nonatomic) CGFloat pageWidth;
 @property(nonatomic, strong) NSTimer* slideTimer;
 @property(nonatomic) BOOL slidePrimed;
 // Full screen with the sidebar hidden fills the window with the page (embedded windows only).
@@ -282,21 +294,45 @@ NSMutableDictionary<NSNumber*, FlarePendingPage*>* pendingPages;
 // 0.1 s, measured from a screen recording). Named so the curve is easy to tune.
 static const CGFloat kSidebarSlideProgress[] = {0.62, 0.86, 0.95, 0.99, 1.0};
 static const NSTimeInterval kSidebarSlideFrame = 1.0 / 60.0;
-- (void)showWidth:(CGFloat)width {
+- (instancetype)init {
+  if ((self = [super init])) _pageWidth = -1;
+  return self;
+}
+- (void)showWidth:(CGFloat)width { [self showWidth:width pageWidth:width]; }
+// Flare's frame (the sidebar's view) is drawn above the page, which shows through it, so while the sidebar slides it can
+// pass over a page that keeps its wider size: the page and its renderer are resized when `pageWidth` changes, not on
+// every frame of the slide (each resize is a relayout and repaint of the whole page).
+- (void)showWidth:(CGFloat)width pageWidth:(CGFloat)pageWidth {
   _shownWidth = width;
-  FlareViewsHostSetSidebarWidth(_host, (int)width);
+  if (pageWidth != _pageWidth) {
+    FlarePerfScope perf(6);  // runtime checks: each call resizes the page and its renderer
+    _pageWidth = pageWidth;
+    // The page's insets for the width it is laid out for go in first, so it moves once, straight to its final frame.
+    [self applyPageChrome];
+    FlareViewsHostSetSidebarWidth(_host, (int)pageWidth);
+  }
   if (_sidebar) FlareSidebarSetWindowFrame((__bridge void*)_sidebar, width);
   [self syncStrip];
   [self arrange];
 }
-- (void)syncStrip {
+// With the sidebar hidden the strip owns the chrome around the page: the page keeps clear of it (ViewsHost.mm) instead of
+// running edge to edge under the traffic lights. The insets follow the width the page is laid out for, which differs from
+// the drawn sidebar while it slides over the page.
+- (void)applyPageChrome {
   if (!_embedded || !_stripView || !_host) return;
-  FlareTopStripSetWindow((__bridge void*)_stripView, MAX(0, _shownWidth), (_host.styleMask & NSWindowStyleMaskFullScreen) != 0, _stripCovered);
-  // With the sidebar hidden the strip owns the chrome around the page: the page keeps clear of it (ViewsHost.mm) instead of
-  // running edge to edge under the traffic lights.
+  const CGFloat page = _pageWidth >= 0 ? _pageWidth : _shownWidth;
+  FlareTopStripSetWindow((__bridge void*)_stripView, MAX(0, page), (_host.styleMask & NSWindowStyleMaskFullScreen) != 0, _stripCovered);
   double top = 0, side = 0;
   if (!FlareTopStripPageInsets((__bridge void*)_stripView, &top, &side)) top = side = 0;
   FlareViewsHostSetHiddenSidebarChrome(_host, (int)ceil(top), (int)ceil(side));
+}
+- (void)syncStrip {
+  if (!_embedded || !_stripView || !_host) return;
+  [self applyPageChrome];
+  // The strip itself is drawn for the sidebar as shown.
+  const CGFloat page = _pageWidth >= 0 ? _pageWidth : _shownWidth;
+  if (page != _shownWidth)
+    FlareTopStripSetWindow((__bridge void*)_stripView, MAX(0, _shownWidth), (_host.styleMask & NSWindowStyleMaskFullScreen) != 0, _stripCovered);
   [self syncTrafficLights];
   __weak FlareSidebarGeometry* weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf syncTrafficLights]; });
@@ -329,7 +365,10 @@ static const NSTimeInterval kSidebarSlideFrame = 1.0 / 60.0;
 - (void)slideFrom:(CGFloat)from to:(CGFloat)target step:(int)step {
   const int steps = (int)(sizeof(kSidebarSlideProgress) / sizeof(kSidebarSlideProgress[0]));
   const CGFloat width = step >= steps - 1 ? target : round(from + (target - from) * kSidebarSlideProgress[step]);
-  [self showWidth:width];
+  // The page takes the larger of its two sizes for the whole slide (the narrower sidebar): a collapse gives the page its
+  // final size on the first frame and the sidebar slides away over it; an expansion slides the sidebar in over the page,
+  // which takes its final size on the last frame. One page resize per toggle, and the page's edge is never exposed.
+  [self showWidth:width pageWidth:step >= steps - 1 ? target : MIN(from, target)];
   if (step >= steps - 1) { _slideTimer = nil; return; }
   __weak FlareSidebarGeometry* weakSelf = self;
   _slideTimer = [NSTimer scheduledTimerWithTimeInterval:kSidebarSlideFrame repeats:NO block:^(NSTimer*) {
@@ -529,6 +568,7 @@ static BOOL quitInProgress = NO;
 @property(nonatomic, strong) NSTimer* extensionTimer;
 // The last snapshot handed to the sidebar and strip: an identical one is not decoded again by either.
 @property(nonatomic, strong) NSData* lastSentSnapshot;
+@property(nonatomic) BOOL refreshQueued;
 // The extension popup anchor last registered with the engine (cef-patches 0015) as "browser x,y,w,h" so an unchanged one is not
 // sent again, and the last real button rectangle (window coordinates, top-left origin) with the window width it was seen at.
 @property(nonatomic, copy) NSString* sentPopupAnchor;
@@ -596,6 +636,7 @@ static BOOL quitInProgress = NO;
 - (NSDictionary*)layout:(NSString*)operation fields:(NSDictionary*)fields;
 - (void)syncWorkspace:(CefRefPtr<CefBrowser>)browser;
 - (void)refreshWorkspace;
+- (void)refreshNow;
 - (void)selectRecord:(NSString*)record;
 - (void)openRecords:(NSArray*)records;
 - (void)selectSpace:(NSString*)workspace;
@@ -791,10 +832,12 @@ static void BoostPickBrowserClosed(int identifier);
 }
 - (void)removed:(int)identifier {
   [self cancelPendingSplitForIdentifier:identifier];
+  const auto before = browsers_.size();
   browsers_.erase(std::remove_if(browsers_.begin(), browsers_.end(), [identifier](const auto& b) {
     return b->GetIdentifier() == identifier;
   }), browsers_.end());
-  [self refresh];
+  // Every page event asks each other window to drop the page (it may have moved here); only a window that held it redraws.
+  if (browsers_.size() != before) [self refresh];
 }
 - (BOOL)empty { return browsers_.empty(); }
 - (BOOL)isPrivateWindow {
@@ -818,7 +861,21 @@ static void BoostPickBrowserClosed(int identifier);
   }
   return owners;
 }
+// Page events arrive in bursts (loading, address, title, load end, focus), often several per run-loop turn: the sidebar is
+// rebuilt once, after the burst, rather than once per event.
 - (void)refresh {
+  if (self.refreshQueued) return;
+  self.refreshQueued = YES;
+  __weak FlareNativeShell* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    FlareNativeShell* shell = weakSelf;
+    if (!shell) return;
+    shell.refreshQueued = NO;
+    [shell refreshNow];
+  });
+}
+- (void)refreshNow {
+  FlarePerfScope perf(3);
   NSDictionary<NSString*, NSString*>* pageWorkspaces = nil;
   if (self.layoutWindow) {
     NSMutableArray<NSString*>* records = [NSMutableArray array];
@@ -1984,6 +2041,7 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
   });
 }
 - (void)refreshWorkspace {
+  FlarePerfScope perf(4);
   if (self.layoutWindow) [self layout:@"snapshot" fields:@{}];
   [self refresh];
 }
@@ -2166,7 +2224,7 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
     NSDictionary* metadata = @{@"url":url,@"title":title};
     if (![lastMetadata[key] isEqual:metadata]) {
       NSDictionary* updated = [self layout:@"updateTab" fields:@{@"id":record,@"url":url,@"title":title}];
-      if ([updated[@"ok"] boolValue]) { lastMetadata[key] = metadata; ScheduleWorkspaceRefresh(); }
+      if ([updated[@"ok"] boolValue]) { lastMetadata[key] = metadata; ScheduleWorkspaceRefresh(true); }
     }
   }
 }
@@ -2778,12 +2836,22 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
 - (void)reconcileMissingPages {
   if (!self.layoutWindow) return;
   auto copy = browsers_;
+  // One question for the whole window (which of these records are still pages of a Space), not one per tab.
+  NSMutableArray<NSString*>* records = [NSMutableArray array];
+  for (const auto& browser : copy) {
+    int id = browser->GetIdentifier();
+    NSString* record = pageRecords[@(id)];
+    if (record && !peerCloses.contains(id) && !canceledPeerCloses.contains(id)) [records addObject:record];
+  }
+  if (!records.count) return;
+  NSDictionary* reply = [self layout:@"pageWorkspaces" fields:@{@"ids":records}];
+  NSDictionary* present = reply[@"pageWorkspaces"];
+  if (![reply[@"ok"] boolValue] || ![present isKindOfClass:NSDictionary.class]) return;
   for (const auto& browser : copy) {
     int id = browser->GetIdentifier();
     NSString* record = pageRecords[@(id)];
     if (!record || peerCloses.contains(id) || canceledPeerCloses.contains(id)) continue;
-    NSDictionary* reply = [self layout:@"pageInfo" fields:@{@"id":record}];
-    if ([reply[@"error"][@"code"] isEqual:@"missingPage"]) {
+    if (!present[record]) {
       [self keepWindowOpenBeforeClosing:id];
       peerCloses.insert(id);
       explicitCloses.erase(id);
@@ -3012,6 +3080,8 @@ bool active = false;
 bool reconciliationScheduled = false;
 NSValue* Key(NSWindow* window) { return [NSValue valueWithNonretainedObject:window]; }
 bool workspaceRefreshScheduled = false;
+// A structural change is waiting: the scheduled refresh also reconciles pages and splits.
+bool workspaceRefreshFull = false;
 // Windows whose layout snapshot was skipped while hidden or minimized; they refresh when shown, key or deminiaturized.
 NSMutableSet<NSValue*>* staleWorkspaceWindows;
 bool WorkspaceWindowVisible(FlareNativeShell* shell) {
@@ -3026,20 +3096,23 @@ void RefreshWorkspaceIfStale(NSWindow* window) {
   [staleWorkspaceWindows removeObject:key];
   [shell refreshWorkspace];
 }
-void ScheduleWorkspaceRefresh() {
+void ScheduleWorkspaceRefresh(bool metadataOnly) {
+  if (!metadataOnly) workspaceRefreshFull = true;
   if (!active || workspaceRefreshScheduled || !layoutConnection) return;
   workspaceRefreshScheduled = true;
   dispatch_async(dispatch_get_main_queue(), ^{
     workspaceRefreshScheduled = false;
+    const bool full = workspaceRefreshFull;
+    workspaceRefreshFull = false;
     if (!active || !layoutConnection) return;
     if (!staleWorkspaceWindows) staleWorkspaceWindows = [NSMutableSet set];
     for (NSValue* key in shells.allKeys) {
       FlareNativeShell* shell = shells[key];
       if (!shell) continue;
-      [shell reconcileMissingPages];
+      if (full) [shell reconcileMissingPages];
       if (WorkspaceWindowVisible(shell)) { [staleWorkspaceWindows removeObject:key]; [shell refreshWorkspace]; }
       else [staleWorkspaceWindows addObject:key];
-      [shell reconcileNativeSplits]; [shell restoreRequestedSplit]; [shell reconcilePendingSplit];
+      if (full) { [shell reconcileNativeSplits]; [shell restoreRequestedSplit]; [shell reconcilePendingSplit]; }
     }
   });
 }
@@ -3048,10 +3121,12 @@ void ObserveNativeTransfers() {
   active = true;
   observations = [NSMutableArray array];
   owners = [NSMapTable strongToWeakObjectsMapTable];
-  [observations addObject:[NSNotificationCenter.defaultCenter addObserverForName:@"FlareChromiumLayoutDidChange" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
-    ScheduleWorkspaceRefresh();
+  [observations addObject:[NSNotificationCenter.defaultCenter addObserverForName:@"FlareChromiumLayoutDidChange" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* change) {
+    // A page's new title or address (every navigation) changes no theme, Space or split.
+    const bool metadata = [change.userInfo[@"metadata"] boolValue];
+    ScheduleWorkspaceRefresh(metadata);
     // A Space's theme or colour may have changed: pages that share it get the new palette.
-    if (FlareNativePowerup("shareTheme")) ApplyThemeVariablesToAll(false);
+    if (!metadata && FlareNativePowerup("shareTheme")) ApplyThemeVariablesToAll(false);
   }]];
   // A message (and maybe a page to show) from work the layout finished after its request returned.
   [observations addObject:[NSNotificationCenter.defaultCenter addObserverForName:@"FlareChromiumLayoutNotice" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* notice) {
@@ -3181,8 +3256,7 @@ void FlareNativeTitleChanged(CefRefPtr<CefBrowser> browser, const std::string& t
   if (!active || browser->IsPopup()) return;
   if (!pageTitles) pageTitles = [NSMutableDictionary dictionary];
   pageTitles[@(browser->GetIdentifier())] = [NSString stringWithUTF8String:title.c_str()];
-  FlareNativeShell* shell = shells[Key(FlareNativeWindowForBrowser(browser))];
-  [shell changed:browser];
+  // The engine reports the change (UpdateNative) right after this, with the new title already stored.
 }
 // The page's size in points in a Views window, for runtime checks; null elsewhere.
 static id FlarePageSize(NSWindow* window) {
@@ -3191,6 +3265,14 @@ static id FlarePageSize(NSWindow* window) {
 }
 void FlareNativeRunTestCommand(const char* command) {
   NSString* input = [NSString stringWithUTF8String:command];
+  // perf-counters: the main-thread work counters since launch (Tools/chromium-perf.mjs reads them before and after a step).
+  if ([input isEqualToString:@"perf-counters"]) {
+    char* report = FlareLayoutPerfCounters(nullptr);
+    fprintf(stdout, "FLARE_NATIVE %s\n", report ?: "{}");
+    fflush(stdout);
+    FlareLayoutFreeString(report);
+    return;
+  }
   FlareNativeShell* shell = nil;
   for (FlareNativeShell* candidate in shells.allValues) if (candidate.window.isKeyWindow || candidate.container.panel.isKeyWindow) { shell = candidate; break; }
   if (!shell) shell = shells.allValues.firstObject;
@@ -3388,7 +3470,7 @@ static void ApplyLinkPreviews(CefRefPtr<CefBrowser> browser) {
   auto frame = browser->GetMainFrame();
   if (!frame || !IsWebAddress(PageAddress(browser))) return;
   NSString* script = WindowlessLayout(@{@"operation":@"linkPreviewScript"})[@"script"];
-  if ([script isKindOfClass:NSString.class]) frame->ExecuteJavaScript(script.UTF8String, frame->GetURL(), 0);
+  if ([script isKindOfClass:NSString.class]) frame->ExecuteJavaScript(FlareCountedScript(script.UTF8String), frame->GetURL(), 0);
 }
 // A subframe finished loading, or a frame changed its address without a new document (same-document navigation):
 // Site Style styles are applied again for that frame; applying is idempotent.
@@ -4545,7 +4627,7 @@ static void ApplyMedia(CefRefPtr<CefBrowser> browser) {
   if (!frame || !IsWebAddress(PageAddress(browser))) return;
   static NSString* script = nil;
   if (!script) script = WindowlessLayout(@{@"operation":@"mediaScript"})[@"script"];
-  if ([script isKindOfClass:NSString.class]) frame->ExecuteJavaScript(script.UTF8String, frame->GetURL(), 0);
+  if ([script isKindOfClass:NSString.class]) frame->ExecuteJavaScript(FlareCountedScript(script.UTF8String), frame->GetURL(), 0);
 }
 static void MediaReported(CefRefPtr<CefBrowser> browser, const std::string& request) {
   if (!layoutConnection || !browser->IsValid()) return;
@@ -4559,7 +4641,7 @@ void FlareNativeMediaAction(CefRefPtr<CefBrowser> browser, const char* action, v
   if (!layoutConnection || !browser || !browser->IsValid() || !browser->GetMainFrame()) { if (done) done(nil); return; }
   const int identifier = browser->GetIdentifier();
   const std::string name = action;
-  auto command = [browser](const char* script) { browser->GetMainFrame()->ExecuteJavaScript(script, browser->GetMainFrame()->GetURL(), 0); };
+  auto command = [browser](const char* script) { browser->GetMainFrame()->ExecuteJavaScript(FlareCountedScript(script), browser->GetMainFrame()->GetURL(), 0); };
   if (name == "toggle" || name == "close") {
     WindowlessLayout(@{@"operation":@"mediaAction",@"browser":@(identifier),@"name":@(name.c_str())});
     command(name == "toggle" ? "window.__flareMedia && window.__flareMedia.toggle()" : "window.__flareMedia && window.__flareMedia.pause()");
@@ -4607,7 +4689,7 @@ static void AutoPictureInPicture(CefRefPtr<CefBrowser> leaving, CefRefPtr<CefBro
   fprintf(stderr, "Flare: automatic picture in picture considered (media %d)\n", leaving && mediaPages.count(leaving->GetIdentifier()) ? 1 : 0);
   // Leaving needs no user action, so it is a plain script call: no DevTools call object stays referencing the browser.
   if (arriving && arriving->IsValid() && autoPipPages.erase(arriving->GetIdentifier()) && arriving->GetMainFrame()) {
-    arriving->GetMainFrame()->ExecuteJavaScript("window.__flareMedia && window.__flareMedia.pipTo && window.__flareMedia.pipTo(false).catch(function(){})", arriving->GetMainFrame()->GetURL(), 0);
+    arriving->GetMainFrame()->ExecuteJavaScript(FlareCountedScript("window.__flareMedia && window.__flareMedia.pipTo && window.__flareMedia.pipTo(false).catch(function(){})"), arriving->GetMainFrame()->GetURL(), 0);
     fprintf(stderr, "Flare: automatic picture in picture leave requested\n");
   }
   if (!leaving || !leaving->IsValid() || !mediaPages.count(leaving->GetIdentifier()) || !IsWebAddress(PageAddress(leaving))) return;
@@ -4768,7 +4850,7 @@ static void ApplyThemeVariables(CefRefPtr<CefBrowser> browser, bool clear) {
   FlareNativeShell* shell = window ? shells[Key(window)] : nil;
   NSString* script = WindowlessLayout(@{@"operation":@"themeStyle",@"id":record,@"isPrivate":@(shell ? shell.isPrivateWindow : YES),
                                         @"select":@(clear)})[@"script"];
-  if ([script isKindOfClass:NSString.class]) frame->ExecuteJavaScript(script.UTF8String, frame->GetURL(), 0);
+  if ([script isKindOfClass:NSString.class]) frame->ExecuteJavaScript(FlareCountedScript(script.UTF8String), frame->GetURL(), 0);
 }
 static void ApplyThemeVariablesToAll(bool clear) {
   for (const auto& entry : pages) ApplyThemeVariables(entry.second, clear);
