@@ -21,11 +21,29 @@ Hosted CI has not run merely because its workflow exists locally.
 The default build is ad-hoc signed for local development. It is not a notarized production release.
 A distributable app needs a maintainer-controlled Developer ID identity, hardened runtime and entitlement review,
 notarization, notarization-ticket validation, and clean-Mac acceptance.
-Automatic updates additionally need a selected update transport, authenticated release metadata, rollback behavior,
-and ownership of engine and security updates. A download link or SHA-256 file is not an authenticated updater.
+Flare ▸ Check for Updates (`Sources/Core/SoftwareUpdate.swift`, `shell/SoftwareUpdater.swift`) reads the website's
+`downloads/release.json`. It installs a release only when the manifest's Ed25519 signature verifies against the public
+key built into the app, the ZIP matches the signed SHA-256, and the app inside passes `codesign --verify --deep --strict`
+with Flare's bundle identifier. The old bundle is restored if the copy fails. There is no rollback to an older version.
 
 No signing credentials, hosted service, or release endpoint is configured in this source distribution.
 Keep signing keys and service credentials outside the source tree.
+
+### Public preview release (no Developer ID)
+
+1. Raise `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist` and `shell/mac/app.plist.in`.
+2. Run the tests, build with `Tools/build-chromium.sh`, then
+   `python3 Tools/package-chromium-preview.py --source <build>/Release/FlareChromium.app --destination build/Flare.app`.
+3. In the website repository: `cd app && npm run package:flare`. It zips `build/Flare.app` to
+   `release/Flare-<version>-macOS-arm64.zip`, writes the signed `public/downloads/release.json` (key:
+   `~/.config/flare/update-signing-key.pem`, never committed) and updates the Homebrew cask.
+4. Create the GitHub release `v<version>` on `flare-browser/flare` and upload the ZIP and its `.sha256`.
+5. Push the website, then push `Packaging/homebrew-flare` to `flare-browser/homebrew-flare`.
+6. On a second macOS account: run the curl line, install with Homebrew, try the browser download with Open Anyway,
+   and run Check for Updates from the previous version.
+
+Back up the update signing key. If it is lost, installed copies can't verify new releases and people must reinstall
+once with the curl line or Homebrew.
 
 ### Private ZIP releases
 

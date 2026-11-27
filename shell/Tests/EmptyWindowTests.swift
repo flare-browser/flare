@@ -34,9 +34,9 @@ func runEmptyWindowTests() {
     check(native.contains("[self layout:@\"pageInfo\" fields:@{@\"id\":pageRecords[@(identifier)]}][@\"page\"][@\"closeSuccessor\"]")
           && native.contains("if ([next isKindOfClass:NSString.class]) [self selectRecord:next];\n  }\n  FlareNativeWillCloseTab(target);"),
           "close tab: the layout's same-Space successor is selected before the engine closes the page, so the engine never picks across Spaces")
-    check(sidebar.contains("ChromiumWhileDragging(drag:model.spaceDrag) { dragging in") && !sidebar.contains("if model.spaceDrag.state.active && shownFavorites")
-          && sidebar.contains("if dragging && shownFavorites.count < BrowserModel.maxFavorites { ChromiumFavoriteGhostTile(plus:true) }"),
-          "favorites: the grid's drop slot observes the drag session, so it goes when the drag ends instead of staying until the next model change")
+    check(sidebar.contains("ChromiumWhileDragging(drag:model.spaceDrag) { _ in") && !sidebar.contains("if model.spaceDrag.state.active && shownFavorites")
+          && sidebar.contains("count:SidebarMetrics.favoriteColumns(shownFavorites.count))") && !sidebar.contains("ChromiumFavoriteGhostTile(plus:"),
+          "favorites: a drag never adds a slot to a Favorites row, so tiles don't resize mid-drag, and the empty-row slots carry no star")
     check(native.contains("if (blank || !IsWebAddress(url)) return;"), "empty window: a blank page is never saved, so no New Tab row is made for it")
     check(!sidebar.contains("Text(\"No tabs open\")") && sidebar.contains("No tabs open. Press Command T for a new tab."), "empty window: the page area is blank, with no New Tab text or button")
     check(native.contains("LoadURL(url.length ? url.UTF8String : \"about:blank\")"), "restore: a saved blank page loads a blank page, not Chromium's landing page")

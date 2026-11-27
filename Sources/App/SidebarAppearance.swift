@@ -374,6 +374,8 @@ struct SidebarPageIcon: View {
     var image:NSImage? = nil
     var customIcon:String? = nil
     var symbol:String? = nil
+    /// The page is still loading. No spinner is drawn: until the site's icon arrives the slot stays quietly empty, and
+    /// the letter tile appears only if the page finishes without one, so the icon never flips from a letter to the logo.
     var isLoading = false
     /// A blank New Tab: shows the Flare mark.
     var blankTab = false
@@ -393,6 +395,8 @@ struct SidebarPageIcon: View {
                             Image(nsImage:image).resizable().interpolation(.high).aspectRatio(contentMode:.fit).padding(size * 0.1)
                         } else { Image(nsImage:image).resizable().interpolation(.high).aspectRatio(contentMode:.fit) }
                     }
+                case .monogram where isLoading:
+                    shape.fill(Color.primary.opacity(0.08))
                 case .monogram(let letter):
                     // Opaque fill darkened by the contrast owner until the white letter reads at 4.5:1 on every Space.
                     shape.fill(PanelPalette.monogramFill(hue:FaviconStyle.hue(for:host ?? "")).color)
@@ -408,7 +412,6 @@ struct SidebarPageIcon: View {
                     Image(systemName:"plus").font(.system(size:size * 0.45,weight:.bold)).foregroundStyle(.secondary)
                 }
             }
-            if isLoading { shape.fill(.black.opacity(0.35)); ProgressView().controlSize(.mini).colorScheme(.dark) }
         }.frame(width:size,height:size).clipShape(shape)
     }
 }

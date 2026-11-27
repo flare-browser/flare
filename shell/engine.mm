@@ -456,6 +456,7 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
 - (void)showProfileSettings:(id)sender { FlareNativeShowProfileSettings(); }
 // Flare ▸ Settings…: Flare's own Settings window (Chrome's settings page is not part of Flare).
 - (void)showSettings:(id)sender { FlareNativeShowSettings(nullptr); }
+- (void)checkForUpdates:(id)sender { FlareLayoutCheckForUpdates(); }
 - (void)setDefaultBrowser:(id)sender { FlareNativeSetDefaultBrowser(); }
 // The workspace operations the shell exposes; the selector names are the shortcut registry IDs (newSplit:, ...).
 - (void)workspaceAction:(const char*)operation { auto browser = client ? client->FrontBrowser() : nullptr; if (browser) FlareNativeWorkspaceAction(browser, operation); }
@@ -520,6 +521,7 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
   auto browser = client ? client->FrontBrowser() : nullptr;
   // Tools ▸ Site Styles… stays enabled: right after launch the layout is not connected yet and the choice waits for it.
   if (item.action == @selector(showBoosts:)) return YES;
+  if (item.action == @selector(checkForUpdates:)) return YES;
   if (item.action == @selector(setDefaultBrowser:)) {
     item.state = FlareNativeIsDefaultBrowser() ? NSControlStateValueOn : NSControlStateValueOff;
     return FlareNativeBoostsAvailable();
@@ -611,6 +613,7 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
   const NSEventModifierFlags shift = cmd | NSEventModifierFlagShift;
   NSMenu* app = [self section:@"Flare" bar:bar];
   [app addItemWithTitle:@"About Flare" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+  [app addItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@""].target = self;
   [app addItem:NSMenuItem.separatorItem];
   NSMenuItem* settingsItem = [app addItemWithTitle:@"Settings…" action:@selector(showSettings:) keyEquivalent:@","];
   settingsItem.target = self; settingsItem.keyEquivalentModifierMask = cmd;

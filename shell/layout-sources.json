@@ -178,6 +178,8 @@
     "shell/SidebarCards.swift",
     "shell/SidebarHeader.swift",
     "shell/CommandBarRules.swift",
-    "shell/AddressBreadcrumb.swift"
+    "shell/AddressBreadcrumb.swift",
+    "Sources/Core/SoftwareUpdate.swift",
+    "shell/SoftwareUpdater.swift"
   ]
 }

@@ -9,6 +9,7 @@ let root = FileManager.default.temporaryDirectory.appendingPathComponent("flare-
 try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 
 runCoreTests(root: root)
+runSoftwareUpdateTests(root: root)
 runPortableDataTests(root: root)
 runPortableVideoExportTests(root: root)
 runSidebarItemTests(root: root)

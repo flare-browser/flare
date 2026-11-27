@@ -1811,18 +1811,17 @@ private struct ChromiumWhileDragging<Content: View>: View {
     var body: some View { content(drag.state.active) }
 }
 
-/// An empty Favorites slot shown while a tab is dragged: a faint squircle, the first one marked with a star.
+/// An empty Favorites slot shown while a tab is dragged into a Space that has no Favorites yet: a faint dashed squircle.
 private struct ChromiumFavoriteGhostTile: View {
-    var plus = false
+    var labelled = false
     var body: some View {
         let shape = RoundedRectangle(cornerRadius:SidebarMetrics.tileRadius,style:.continuous)
         ZStack {
             shape.fill(Color.primary.opacity(0.04))
             shape.strokeBorder(Color.primary.opacity(0.22),style:StrokeStyle(lineWidth:1,dash:[4,3]))
-            if plus { Image(systemName:"star.fill").font(.system(size:13,weight:.semibold)).foregroundStyle(.secondary) }
         }
         .frame(maxWidth:.infinity).frame(height:SidebarMetrics.tileHeight)
-        .accessibilityHidden(!plus).accessibilityLabel("Drop here to favorite")
+        .accessibilityHidden(!labelled).accessibilityLabel("Drop here to favorite")
     }
 }
 
@@ -1833,9 +1832,9 @@ private struct ChromiumFavoritesDropStrip: View {
     let workspace: Workspace
     var body: some View {
         if drag.state.active {
-            // Four empty squircle slots, the first holding the star: where the Favorites row will be.
+            // Four empty squircle slots: where the Favorites row will be.
             LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:SidebarMetrics.tileSpacing),count:SidebarMetrics.tileColumns),spacing:SidebarMetrics.tileSpacing) {
-                ForEach(0..<SidebarMetrics.tileColumns,id:\.self) { i in ChromiumFavoriteGhostTile(plus:i == 0) }
+                ForEach(0..<SidebarMetrics.tileColumns,id:\.self) { i in ChromiumFavoriteGhostTile(labelled:i == 0) }
             }
             .help("Drop here to favorite")
             .modifier(ChromiumRecordDrop(accent:model.spaceAccent,cornerRadius:SidebarMetrics.tileRadius,accepts:{ id in workspace.tabs.contains(where:{$0.id == id && $0.url != nil}) || model.carriesForeign(id) }) {
@@ -1862,9 +1861,10 @@ private struct ChromiumWorkspaceContent: View {
         VStack(spacing:workspace.favorites.isEmpty ? 8 : 2) {
         if workspace.favorites.isEmpty { ChromiumFavoritesDropStrip(model:model,drag:model.spaceDrag,workspace:workspace) }
         if !shownFavorites.isEmpty {
-        ChromiumWhileDragging(drag:model.spaceDrag) { dragging in
+        ChromiumWhileDragging(drag:model.spaceDrag) { _ in
             // The row fills the sidebar, so two Favorites are half-width tiles and three are thirds (up to four per row).
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:SidebarMetrics.tileSpacing),count:SidebarMetrics.favoriteColumns(shownFavorites.count + (dragging ? 1 : 0))),spacing:SidebarMetrics.tileSpacing) {
+            // A drag doesn't add a slot: that resized every tile mid-drag. The row's drop highlight shows where it lands.
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:SidebarMetrics.tileSpacing),count:SidebarMetrics.favoriteColumns(shownFavorites.count)),spacing:SidebarMetrics.tileSpacing) {
                 ForEach(shownFavorites) { page in
                     let tint = SiteIconTint.color(model.favicon(model.livePage(page.id)?.url ?? page.url))
                     SidebarFavoriteButton(selected:workspace.selectedID == page.id,title:page.displayTitle,tint:tint,select:{ model.send(.selectPage,record:page.id) }) {
@@ -1879,7 +1879,6 @@ private struct ChromiumWorkspaceContent: View {
                         model.send(.splitPage,record:moved,name:"right",anchor:page.id)
                     })
                 }
-                if dragging && shownFavorites.count < BrowserModel.maxFavorites { ChromiumFavoriteGhostTile(plus:true) }
             }
             .modifier(ChromiumRecordDrop(accent:model.spaceAccent,cornerRadius:SidebarMetrics.rowRadius,accepts:{ id in workspace.tabs.contains(where:{$0.id == id && $0.url != nil}) || model.carriesForeign(id) }) {
                 if model.carriesForeign($0) { _ = model.dropAcrossSpaces($0,into:workspace.id,placement:.favoritesEnd); return }

@@ -2,7 +2,7 @@
 
 A native macOS browser with Spaces, pinned tabs, split views, and optional AI Powerups you connect to your own model or API key.
 Flare's shell is Swift, AppKit and Objective-C++ on the Chromium Embedded Framework (CEF) with a small
-patch series (`engine/`). This is an early, source-only preview: expect rough edges, and there is no binary release yet.
+patch series (`engine/`). This is an early preview: expect rough edges.
 
 Flare's shared Swift lives in
 `Sources/Core`, `Sources/Engine` and the shared part of `Sources/App`.
@@ -22,21 +22,26 @@ Flare's shared Swift lives in
 
 ## Install
 
-Flare requires an Apple Silicon Mac with macOS 13 or later. You need access to the GitHub repository to download a private release.
-
-1. Download the macOS arm64 ZIP and its matching `.sha256` file from [Releases](https://github.com/flare-browser/flare/releases).
-2. In the download directory, verify the ZIP with `shasum -a 256 -c Flare-1.0.0-macOS-arm64.zip.sha256`. Use the checksum filename for your release. Continue only if the ZIP reports `OK`.
-3. Unzip it, move `Flare.app` to Applications, and try opening it.
-
-Flare is ad-hoc signed and has not been notarized by Apple. If macOS blocks the app and you trust the release, go to **System Settings → Privacy & Security → Open Anyway**, then confirm. See [Apple’s instructions](https://support.apple.com/en-us/102445).
-
-If you have [GitHub CLI](https://cli.github.com/) and have signed in to an account with release access, you can install from a Flare source checkout:
+Flare requires an Apple Silicon Mac with macOS 13 or later. The easiest way, with no macOS warning:
 
 ```sh
-./Tools/install-release.sh v1.0.0
+curl -fsSL https://flare-browser.github.io/flare/install.sh | sh
 ```
 
-The script checks the ZIP against GitHub’s release digest and verifies the app bundle’s code signature. It leaves existing installations and macOS security settings untouched. Pass an existing writable directory as a second argument to install somewhere other than `/Applications`.
+The script reads the website's `release.json`, downloads the ZIP, checks its SHA-256 and the app's code signature,
+copies `Flare.app` to Applications and opens it. Files fetched by curl aren't quarantined, so macOS doesn't block the
+first launch. With Homebrew: `brew install --cask flare-browser/flare/flare`.
+
+If you download the ZIP in a browser instead, macOS blocks the first launch because Flare is ad-hoc signed and not
+notarized. Click **Done**, then go to **System Settings → Privacy & Security → Open Anyway**. See
+[Apple’s instructions](https://support.apple.com/en-us/102445).
+
+Later versions install from **Flare ▸ Check for Updates…**. Flare installs a release only if its Ed25519 signature
+verifies against the key built into the app (`Sources/Core/SoftwareUpdate.swift`), the ZIP matches the signed
+checksum, and the app inside passes `codesign --verify`. Checking contacts the website only when you choose it.
+
+With GitHub CLI access to this repository you can also install a release from a source checkout:
+`./Tools/install-release.sh v1.0.1`.
 
 ## Build
 

@@ -30,6 +30,8 @@ bool FlareLayoutIsStartPageAddress(const char* address);
 // File ▸ New Blank Window: a numbered claim for the window being made (0 when refused), cancelled if no window is made, and
 // claimed by the window that carries the number. A window without one claims nothing unless the engine cannot tag windows.
 uint64_t FlareLayoutBlankRequest(void);
+// Flare ▸ Check for Updates… (shell/SoftwareUpdater.swift).
+void FlareLayoutCheckForUpdates(void);
 void FlareLayoutBlankCancel(uint64_t token);
 bool FlareLayoutBlankClaim(uint64_t tag, bool untagged_fallback);
 // Web notifications (ChromiumNotifications.swift), main thread. Inspect: 0 invalid, 1 request, 2 show, 3 close; `id` gets the page's
