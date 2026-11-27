@@ -12,7 +12,7 @@ enum FlareStartPage {
     static let title = "New Tab"
     static let searchPlaceholder = "Search or enter address"
     /// How many engine patches Flare applies to Chromium (engine/cef-patches/series.json).
-    static let enginePatchCount = 23
+    static let enginePatchCount = 24
     /// Margin notes, in the first person, from facts in this repository only.
     static let notes = [
         "one person,\none browser",

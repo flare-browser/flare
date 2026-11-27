@@ -79,4 +79,16 @@ func runEmptyWindowTests() {
     check(!native.contains("performWindowDragWithEvent") && !sidebar.contains("performDrag(with") && !ewSource("shell/TopStripView.swift").contains("performDrag(with")
           && ewSource("shell/PanelKit.swift").contains("func flareDrag(with"), "window drag: every drag area tracks the pointer itself instead of asking the system, so a frameless window moves")
     check(native.contains("if (![value isKindOfClass:NSString.class] || !value.length) return false;"), "IsWebAddress refuses nil before NSURLComponents (a command-bar new tab with no address yet crashed)")
+    let peek = ewSource("shell/Peek.mm")
+    check(peek.contains("kPeekBlur = 0.8;") && peek.contains("kPeekDim = 0.26;") && peek.contains("kPeekShadowRadius = 36;"),
+          "peek: the page behind is clearly blurred and shaded, and the card lifts off it with a deep soft shadow")
+    let thin = ewSource("engine/cef-patches/0024-flare-thin-split.patch")
+    check(ewSource("engine/cef-patches/series.json").contains("0024-flare-thin-split.patch")
+          && thin.contains("+-  static constexpr int kHandleResizeAxisPadding = 6;") && thin.contains("++  static constexpr int kHandleResizeAxisPadding = 1;")
+          && thin.contains("++  static constexpr int kSplitViewContentInset = 0;") && thin.contains("++constexpr int kSplitViewContentPadding = 0;"),
+          "split: panes fill the page card with a 4 px divider (2 px handle, 1 px each side) and no extra padding")
+    check(!native.contains("if (selected) [self selectRecord:selected]; else [self newTab:nil];")
+          && native.contains("[(NSView*)responder isDescendantOf:page]) [self.window makeFirstResponder:nil];")
+          && native.contains("hidden->GetHost()->SendMouseMoveEvent(leave, true);"),
+          "empty Space: switching to a Space with no tabs shows its empty state, takes the keys off the hidden page and clears its link bubble")
 }

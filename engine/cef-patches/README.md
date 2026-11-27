@@ -297,4 +297,15 @@ the stray window keeps its pages and is shown, but without Chrome's tab strip, t
 Log lines: `Flare: moving N tab(s) of a Chrome window into Flare's window`, `Flare: no Flare window for a Chrome window's
 Profile`. Compiled; not run in a window yet.
 
+## Split panes (0024)
+
+### 0024-flare-thin-split
+
+Chromium patch `patch/patches/flare_thin_split.patch`. Flare's page card already sits 5 pt inside the window with a 10 pt
+radius, so Chromium's split margins doubled it: an 8 px inset around the panes, 4 px padding inside each pane's outline
+and a 16 px divider (4 px handle, 6 px each side). Split panes now fill the card: `kSplitViewContentInset` 0,
+`kSplitViewContentPadding` 0, a 4 px divider (`kHandleResizeAxisSize` 2, `kHandleResizeAxisPadding` 1), the outline's
+corner radius 10 to match the card (content corners 9 inside its 1 px stroke), and the focused pane's outline 1 px
+instead of 3, so the two panes differ by colour, not weight.
+
 Files added by these patches use the CEF/Chromium BSD-style license; the texts are in `engine/licenses/`.

@@ -48,7 +48,7 @@ func runStartPageTests() {
 
     // Notes: only facts from this repository, with the patch count.
     check(P.notes.contains { $0.contains("one person") } && P.notes.contains { $0.contains("\(P.enginePatchCount) engine patches") } && html.contains("rebuilt from source"), "margin notes say the solo, hand-built story")
-    check(P.enginePatchCount == 23, "the patch count matches engine/cef-patches (update both together)")
+    check(P.enginePatchCount == 24, "the patch count matches engine/cef-patches (update both together)")
 
     // Theme and scheme.
     let warm = P.html(engine: .google, favorites: [], theme: nil, scheme: nil)

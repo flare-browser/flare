@@ -1,0 +1,72 @@
+diff --git a/patch/patch.cfg b/patch/patch.cfg
+--- a/patch/patch.cfg
++++ b/patch/patch.cfg
+@@ -969,4 +969,8 @@ patches = [
+     # Flare's window (chrome_browser_delegate.cc, FlareHoldsWindow).
+     'name': 'flare_hold_stray_window',
+   },
++  {
++    # Flare: split panes fill the page card, with a thin 4 px divider and a 1 px outline.
++    'name': 'flare_thin_split',
++  },
+ ]
+diff --git a/patch/patches/flare_thin_split.patch b/patch/patches/flare_thin_split.patch
+new file mode 100644
+--- /dev/null
++++ b/patch/patches/flare_thin_split.patch
+@@ -0,0 +1,55 @@
++diff --git chrome/browser/ui/views/frame/multi_contents_resize_area.h chrome/browser/ui/views/frame/multi_contents_resize_area.h
++--- chrome/browser/ui/views/frame/multi_contents_resize_area.h
+++++ chrome/browser/ui/views/frame/multi_contents_resize_area.h
++@@ -50,8 +50,8 @@
++   METADATA_HEADER(MultiContentsResizeArea, ResizeArea)
++ 
++  public:
++-  static constexpr int kHandleResizeAxisPadding = 6;
++-  static constexpr int kHandleResizeAxisSize = 4;
+++  static constexpr int kHandleResizeAxisPadding = 1;
+++  static constexpr int kHandleResizeAxisSize = 2;
++ 
++   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kMultiContentsResizeAreaElementId);
++ 
++diff --git chrome/browser/ui/views/frame/multi_contents_view.h chrome/browser/ui/views/frame/multi_contents_view.h
++--- chrome/browser/ui/views/frame/multi_contents_view.h
+++++ chrome/browser/ui/views/frame/multi_contents_view.h
++@@ -70,8 +70,8 @@
++     int end = 0;
++   };
++ 
++-  static constexpr int kSplitViewContentInset = 8;
++-  static constexpr float kSplitViewContentCornerRadius = 6;
+++  static constexpr int kSplitViewContentInset = 0;
+++  static constexpr float kSplitViewContentCornerRadius = 9;
++   static constexpr gfx::RoundedCornersF kSplitViewContentRoundedCorners{
++       kSplitViewContentCornerRadius};
++ 
++diff --git chrome/browser/ui/views/frame/contents_container_view.cc chrome/browser/ui/views/frame/contents_container_view.cc
++--- chrome/browser/ui/views/frame/contents_container_view.cc
+++++ chrome/browser/ui/views/frame/contents_container_view.cc
++@@ -54,7 +54,7 @@
++ #endif
++ 
++ namespace {
++-constexpr int kSplitViewContentPadding = 4;
+++constexpr int kSplitViewContentPadding = 0;
++ constexpr int kNewTabFooterSeparatorHeight = 1;
++ constexpr int kNewTabFooterHeight = 56;
++ }  // namespace
++diff --git chrome/browser/ui/views/frame/contents_container_outline.h chrome/browser/ui/views/frame/contents_container_outline.h
++--- chrome/browser/ui/views/frame/contents_container_outline.h
+++++ chrome/browser/ui/views/frame/contents_container_outline.h
++@@ -20,9 +20,9 @@
++   METADATA_HEADER(ContentsContainerOutline, views::View)
++ 
++  public:
++-  static constexpr int kCornerRadius = 8;
+++  static constexpr int kCornerRadius = 10;
++   static constexpr int kThickness = 1;
++-  static constexpr int kHighlightThickness = 3;
+++  static constexpr int kHighlightThickness = 1;
++ 
++   explicit ContentsContainerOutline(views::View* mini_toolbar);
++   ContentsContainerOutline(ContentsContainerOutline&) = delete;

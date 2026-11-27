@@ -41,9 +41,9 @@ constexpr CGFloat kPeekTopInset = 11.75;
 constexpr CGFloat kPeekBottomInset = 12.5;
 constexpr CGFloat kPeekRadius = 8.25;
 // A light tint over a blur of the window behind (not a flat black dim), so the page under Peek stays calm context.
-constexpr CGFloat kPeekDim = 0.18;
+constexpr CGFloat kPeekDim = 0.26;
 // How much of the blurred backdrop covers the page: below 1 the sharp page shows through, so the blur reads lighter.
-constexpr CGFloat kPeekBlur = 0.5;
+constexpr CGFloat kPeekBlur = 0.8;
 constexpr CGFloat kPeekButton = 33;
 constexpr CGFloat kPeekButtonGap = 10;
 constexpr CGFloat kPeekWindowRadius = 12;
@@ -52,9 +52,9 @@ constexpr NSTimeInterval kPeekCloseDuration = 0.217;
 // Card settles from 97.5% on open and to 98.5% on close (guesses; the curve is not measured), shadow is a soft lift.
 constexpr CGFloat kPeekOpenScale = 0.975;
 constexpr CGFloat kPeekCloseScale = 0.985;
-constexpr float kPeekShadowOpacity = 0.38;
-constexpr CGFloat kPeekShadowRadius = 26;
-constexpr CGFloat kPeekShadowOffset = -8;
+constexpr float kPeekShadowOpacity = 0.5;
+constexpr CGFloat kPeekShadowRadius = 36;
+constexpr CGFloat kPeekShadowOffset = -12;
 class PeekClient;
 CefRefPtr<PeekClient> peekClient;
 CefRefPtr<CefBrowser> peekBrowser;

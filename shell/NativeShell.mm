@@ -2212,7 +2212,18 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
   }
   if ([reply[@"ok"] boolValue]) {
     NSString* selected = reply[@"selectedPage"];
-    if (selected) [self selectRecord:selected]; else [self newTab:nil];
+    if (selected) [self selectRecord:selected];
+    else {
+      // A Space with no tabs shows the empty state ("Drop a tab here or press ⌘T"), as a window with no tabs does, rather than
+      // a New Tab on a blank page. The page of the Space left behind stays alive behind the cover, and loses the keys.
+      NSResponder* responder = self.window.firstResponder;
+      NSView* page = self.container.chrome;
+      if (page && [responder isKindOfClass:NSView.class] && [(NSView*)responder isDescendantOf:page]) [self.window makeFirstResponder:nil];
+      // As under Peek: the hidden page never sees the pointer leave, so a hovered link's address bubble would stay up over
+      // the empty Space. Tell it the pointer left.
+      auto hidden = [self selectedBrowser];
+      if (hidden && hidden->IsValid()) { CefMouseEvent leave; leave.x = 0; leave.y = 0; leave.modifiers = 0; hidden->GetHost()->SendMouseMoveEvent(leave, true); }
+    }
     [self alignNativeSplitWithSpaceSoon];
   }
   [self refresh];
