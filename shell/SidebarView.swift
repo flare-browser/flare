@@ -1116,9 +1116,11 @@ struct ChromiumLoadingLine: View {
         GeometryReader { geometry in
             let width = geometry.size.width * 0.28
             TimelineView(.animation(minimumInterval: nil, paused: reduced)) { context in
-                let progress = Self.sweep(at: context.date.timeIntervalSinceReferenceDate)
+                let progress = CGFloat(Self.sweep(at: context.date.timeIntervalSinceReferenceDate))
+                let full: CGFloat = geometry.size.width
+                let x: CGFloat = reduced ? (full - width) / 2 : (full + width) * progress - width
                 Capsule().fill(accent.opacity(0.9)).frame(width:width,height:2)
-                    .offset(x:reduced ? (geometry.size.width - width) / 2 : -width + (geometry.size.width + width) * progress)
+                    .offset(x:x)
                     .opacity(reduced ? 0.6 : 1)
             }
         }.frame(height:2).clipped().allowsHitTesting(false).accessibilityHidden(true)

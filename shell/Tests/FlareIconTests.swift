@@ -16,7 +16,10 @@ func runFlareIconTests() {
     }
     let files = (try? FileManager.default.contentsOfDirectory(atPath: "Resources").filter { $0.hasSuffix(".icns") }.sorted()) ?? []
     check(files == ["Flare.icns", "FlareMonochrome.icns", "FlareOcean.icns"], "icons: Resources holds only the Flare icons")
-    check(FileManager.default.fileExists(atPath: "docs/internal/branding/flare-master.png"), "icons: the master artwork is kept")
+    // docs/internal is not part of the public source; check the master artwork only where that folder exists.
+    if FileManager.default.fileExists(atPath: "docs/internal") {
+        check(FileManager.default.fileExists(atPath: "docs/internal/branding/flare-master.png"), "icons: the master artwork is kept")
+    }
     check(!iconSource("shell/layout-sources.json").contains("BrandArtwork"), "icons: the icon is shipped artwork, not drawn by code")
     let bridge = iconSource("shell/LayoutBridge.swift"), panes = iconSource("shell/SettingsPanes.swift")
     check(iconSource("Resources/Info.plist").contains("<key>CFBundleIconFile</key><string>Flare</string>")

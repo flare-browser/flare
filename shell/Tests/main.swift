@@ -1399,7 +1399,7 @@ MainActor.assumeIsolated {
     check(fetched == 1 && delivered.count == 1, "cancelling before the pause ends sends nothing")
     loader.fetch = { _ in fetched += 1; try? await Task.sleep(nanoseconds: 150_000_000); return answer }
     loader.begin(query: "swi", url: url, isCurrent: { current }, deliver: { delivered.append($0) })
-    _ = spin(timeout: 0.1) { false }
+    _ = spin { fetched == 2 } // wait for the fetch to start, not a fixed time: CI runners are slower
     loader.cancel()
     _ = spin(timeout: 0.4) { false }
     check(fetched == 2 && delivered.count == 1 && !loader.isRunning, "cancelling a request in flight drops its answer")

@@ -20,6 +20,13 @@ Flare's shared Swift lives in
 | `Tools/` | Build, test, package and smoke scripts |
 | `docs/` | Public documentation |
 
+## Install
+
+Download `Flare-<version>-macOS-arm64.zip` from [Releases](https://github.com/flare-browser/flare/releases), unzip it and
+move `Flare.app` to Applications. Flare needs an Apple Silicon Mac with macOS 13 or later. The app has an ad-hoc
+signature and is not notarized, so macOS blocks the first launch: Control-click `Flare.app`, choose Open, then Open
+again. Or run `xattr -dr com.apple.quarantine /Applications/Flare.app` once.
+
 ## Build
 
 Use an Apple Silicon Mac with macOS 13 or later, Apple's Command Line Tools, CMake 3.21 or newer, Python 3 and ripgrep.

@@ -32,6 +32,11 @@ mkdir -p "$APP/Contents/Resources"
 cp "$CEF_ROOT/LICENSE.txt" "$APP/Contents/Resources/CEF-LICENSE.txt"
 cp LICENSE "$APP/Contents/Resources/Flare-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+# Drop local symbols and debug info from the shipped binaries (the engine framework is most of the app's size).
+# Stripping before signing; FLARE_KEEP_SYMBOLS=1 keeps them for local crash debugging.
+if [ "${FLARE_KEEP_SYMBOLS:-0}" != 1 ]; then
+  strip -x -S "$FW/Chromium Embedded Framework" "$APP/Contents/Frameworks/libFlareLayout.dylib"
+fi
 for library in "$FW"/Libraries/*.dylib; do codesign --force --sign - "$library"; done
 codesign --force --sign - "$FW"
 codesign --force --sign - "$APP/Contents/Frameworks/libFlareLayout.dylib"

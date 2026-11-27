@@ -5,6 +5,8 @@ import SwiftUI
 /// must not create or reload pages. Neighbours take no hits and are hidden from accessibility; the current page also
 /// takes no hits while a horizontal drag is in flight. Space identities must be unique. An unknown `selection` renders
 /// no pages rather than guessing one.
+private struct SwipePage: Identifiable { let index: Int; let id: UUID }
+
 struct WorkspaceSwipePager<Page: View>: View {
     @ObservedObject var model: WorkspaceSwipeModel
     let spaces: [UUID]
@@ -27,17 +29,24 @@ struct WorkspaceSwipePager<Page: View>: View {
             ZStack(alignment: .topLeading) {
                 if let current = spaces.firstIndex(of: selection) {
                     let dragging = model.isHorizontal
-                    ForEach((max(0, current - 1)...min(spaces.count - 1, current + 1)).map { (index: $0, id: spaces[$0]) }, id: \.id) { index, _ in
+                    let motion: Animation? = dragging ? nil : FlareMotion.chrome(systemReduced || reduceMotion)
+                    let nearby: [Int] = Array(max(0, current - 1)...min(spaces.count - 1, current + 1))
+                    ForEach(nearby.map { SwipePage(index: $0, id: spaces[$0]) }) { page in
+                        let index = page.index
                         content(index)
                             .frame(width: geometry.size.width, height: geometry.size.height)
-                            .offset(x: CGFloat(index - current) * geometry.size.width + CGFloat(model.translation))
-                            .animation(dragging ? nil : FlareMotion.chrome(systemReduced || reduceMotion), value: selection)
-                            .animation(dragging ? nil : FlareMotion.chrome(systemReduced || reduceMotion), value: model.translation)
+                            .offset(x: pageOffset(index: index, current: current, width: geometry.size.width))
+                            .animation(motion, value: selection)
+                            .animation(motion, value: model.translation)
                             .allowsHitTesting(index == current && !dragging)
                             .accessibilityHidden(index != current)
                     }
                 }
             }.clipped()
         }
+    }
+
+    private func pageOffset(index: Int, current: Int, width: CGFloat) -> CGFloat {
+        CGFloat(index - current) * width + CGFloat(model.translation)
     }
 }

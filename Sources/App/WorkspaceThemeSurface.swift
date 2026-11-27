@@ -172,12 +172,16 @@ enum ThemeTexture {
             return (path, true)
         case .waves:
             let spacing = max(20, h / 50), step = max(5, w / 160), amplitude = 3 + 3 * strength
-            var row = 0.0
+            var row: CGFloat = 0
             var y = spacing / 2
             while y < h {
-                path.move(to: CGPoint(x: 0, y: y + amplitude * sin(row * 0.7)))
+                let phase: CGFloat = row * 0.7
+                path.move(to: CGPoint(x: 0, y: y + amplitude * CGFloat(sin(Double(phase)))))
                 var x = step
-                while x <= w + step { path.addLine(to: CGPoint(x: x, y: y + amplitude * sin(x / 48 * 2 * .pi + row * 0.7))); x += step }
+                while x <= w + step {
+                    let angle = Double(x / 48 * 2 * .pi + phase)
+                    path.addLine(to: CGPoint(x: x, y: y + amplitude * CGFloat(sin(angle)))); x += step
+                }
                 row += 1; y += spacing
             }
             return (path, false)
