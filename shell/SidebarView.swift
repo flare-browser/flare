@@ -182,7 +182,17 @@ final class ChromiumSidebarModel: ObservableObject {
     }
     /// Flare's own window (--flare-tabbed-views): this view covers the window and draws Flare's frame around the page.
     /// The value is the sidebar width (0 when hidden); nil in an attached side panel.
-    @Published var windowFrame: Double? = nil { didSet { if windowFrame != 0 { endPeek() } } }
+    /// Not published itself: a slide changes it on every frame, and only the window chrome and the toast layer draw the exact
+    /// width (they observe `frameState`). Everything else reads only whether it is nil or zero, and the model announces
+    /// those changes.
+    var windowFrame: Double? = nil {
+        willSet { if ChromiumWindowFrame.kind(newValue) != ChromiumWindowFrame.kind(windowFrame) { objectWillChange.send() } }
+        didSet {
+            if frameState.width != windowFrame { frameState.width = windowFrame }
+            if windowFrame != 0 { endPeek() }
+        }
+    }
+    let frameState = ChromiumWindowFrame()
     /// The window is in macOS full screen (Flare's own window only), and the pointer is near its top-left corner.
     @Published var fullScreen = false
     @Published var nearCorner = false
@@ -1212,6 +1222,25 @@ private struct ChromiumPageBar: View {
     }
 }
 
+/// Moves the sliding sidebar when drawn, not in layout: a layout offset moved the rows' visible rect on every frame of a
+/// slide, and the lazy list placed all of its rows again each time.
+struct ChromiumSlideShift: ViewModifier {
+    let x: CGFloat
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) { content.visualEffect { effect, _ in effect.offset(x:x) } }
+        else { content.offset(x:x) }
+    }
+}
+
+/// The sidebar width Flare's frame is drawn with (see `ChromiumSidebarModel.windowFrame`).
+final class ChromiumWindowFrame: ObservableObject {
+    @Published var width: Double? = nil
+    /// While the sidebar slides: the width its contents stay laid out at (they move rather than reflow); nil otherwise.
+    @Published var layoutWidth: Double? = nil
+    /// What the views other than the frame read from the width: absent (side panel), hidden, or shown.
+    static func kind(_ width: Double?) -> Int { width == nil ? 0 : width == 0 ? 1 : 2 }
+}
+
 /// The command bar's state that changes on each keystroke (see `ChromiumSidebarModel.paletteState`).
 final class ChromiumPaletteState: ObservableObject {
     @Published var query = ""
@@ -1472,8 +1501,9 @@ private struct ChromiumSidebarGrain: View {
 /// top of the card.
 private struct ChromiumWindowChrome: View {
     @ObservedObject var model: ChromiumSidebarModel
+    @ObservedObject var frame: ChromiumWindowFrame
     var body: some View {
-        let sidebar = CGFloat(model.windowFrame ?? 0)
+        let sidebar = CGFloat(frame.width ?? 0)
         let theme = model.chromeTheme
         let bar = model.snapshot.workspaceLayout?.toolbarVisible ?? true
         Group {
@@ -1509,11 +1539,18 @@ private struct ChromiumWindowChrome: View {
                     ChromiumSidebarGrain(theme:theme).frame(width:sidebar,height:geometry.size.height)
                 }
                 ChromiumDraftCover(model:model,size:geometry.size,sidebar:sidebar,card:card)
-                if sidebar > 0 {
-                    ChromiumSidebar(model:model,framed:true)
-                        .padding(.top,ChromiumWindowMetrics.inset)
-                        .frame(width:sidebar,height:geometry.size.height)
-                }
+                // While it slides the sidebar keeps its full layout and moves; its right edge follows the drawn width. Hidden, it
+                // stays built (off the window, invisible and inert): removing it destroyed every row, and showing it again
+                // rebuilt them all, which was most of the cost of a toggle in a Space with many tabs.
+                let rest = CGFloat(model.snapshot.workspaceLayout?.sidebarWidth ?? AppSettings.defaultSidebarWidth)
+                let full = max(sidebar, CGFloat(frame.layoutWidth ?? 0), sidebar > 0 ? 0 : rest)
+                ChromiumSidebar(model:model,framed:true)
+                    .padding(.top,ChromiumWindowMetrics.inset)
+                    .frame(width:full,height:geometry.size.height)
+                    .modifier(ChromiumSlideShift(x:sidebar - full))
+                    .opacity(sidebar > 0 ? 1 : 0)
+                    .allowsHitTesting(sidebar > 0)
+                    .accessibilityHidden(sidebar == 0)
                 if ChromiumWindowMetrics.showsBar(bar,sidebar:sidebar) {
                     // A slim strip: no fill of its own, so the Space's theme runs into the page card's top edge.
                     ChromiumPageBar(model:model)
@@ -1712,18 +1749,25 @@ struct ChromiumSidebarRoot: View {
     @ObservedObject var model: ChromiumSidebarModel
     var body: some View {
         Group {
-            if model.windowFrame != nil { ChromiumWindowChrome(model:model) }
+            if model.windowFrame != nil { ChromiumWindowChrome(model:model,frame:model.frameState) }
             else { ChromiumSidebar(model:model) }
-        }.overlay {
-            // Toasts sit on the page card, centred on the page rather than the whole window, below the page bar.
-            GeometryReader { geometry in
-                let page = model.pageRect(size:geometry.size)
-                FeedbackToast(model:model.feedback,topInset:page.minY + 14,interactive:true) { model.toastFrames = $0 }
-                    .frame(width:page.width,height:geometry.size.height)
-                    .offset(x:page.minX)
-            }.ignoresSafeArea()
-        }
+        }.overlay { ChromiumToastLayer(model:model,frame:model.frameState) }
         .environment(\.chromiumReorderHaptics,model.snapshot.workspaceLayout?.reorderHaptics ?? false)
+    }
+}
+
+/// Toasts sit on the page card, centred on the page rather than the whole window, below the page bar.
+private struct ChromiumToastLayer: View {
+    @ObservedObject var model: ChromiumSidebarModel
+    /// Observed for the page's position, which follows the sidebar width.
+    @ObservedObject var frame: ChromiumWindowFrame
+    var body: some View {
+        GeometryReader { geometry in
+            let page = model.pageRect(size:geometry.size)
+            FeedbackToast(model:model.feedback,topInset:page.minY + 14,interactive:true) { model.toastFrames = $0 }
+                .frame(width:page.width,height:geometry.size.height)
+                .offset(x:page.minX)
+        }.ignoresSafeArea()
     }
 }
 
@@ -2545,6 +2589,10 @@ final class ChromiumSidebarHost: PanelHostingView<ChromiumSidebarRoot> {
     /// page keeps every click outside the revealed sidebar.
     func setCollapsed(_ on: Bool) {
         if !on { if let peekMonitor { NSEvent.removeMonitor(peekMonitor); self.peekMonitor = nil }; model.endPeek(); return }
+        // The hidden sidebar stays built (ChromiumWindowChrome): a field of it that had the keyboard gives it up, as it did
+        // when the sidebar was removed. The command bar is drawn over the page and keeps it.
+        if !model.paletteOpen, let window, let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
+           let field = editor.delegate as? NSView, field.isDescendant(of: self) { window.makeFirstResponder(nil) }
         guard peekMonitor == nil else { return }
         // A window only sends mouse-moved events when it asks for them or a view under the pointer tracks them; the
         // margin around the page card has no such view, so the edge is silent to a real pointer without this.
@@ -2605,8 +2653,22 @@ public func flareSidebarSetWindowFrame(_ view: UnsafeMutableRawPointer?, _ width
     return MainActor.assumeIsolated {
         let host = Unmanaged<ChromiumSidebarHost>.fromOpaque(view).takeUnretainedValue()
         let value: Double? = width < 0 ? nil : width
+        if host.model.frameState.layoutWidth != nil { host.model.frameState.layoutWidth = nil }
         if host.model.windowFrame != value { host.model.windowFrame = value }
         host.setCollapsed(value == 0)
+        return true
+    }
+}
+
+@_cdecl("FlareSidebarSetSlideFrame")
+public func flareSidebarSetSlideFrame(_ view: UnsafeMutableRawPointer?, _ width: Double, _ layoutWidth: Double) -> Bool {
+    guard layoutWidth >= 0, layoutWidth.isFinite, layoutWidth < 1000 else { return flareSidebarSetWindowFrame(view, width) }
+    guard Thread.isMainThread, let view, width.isFinite, width >= 0, width < 1000 else { return false }
+    return MainActor.assumeIsolated {
+        let host = Unmanaged<ChromiumSidebarHost>.fromOpaque(view).takeUnretainedValue()
+        if host.model.frameState.layoutWidth != layoutWidth { host.model.frameState.layoutWidth = layoutWidth }
+        if host.model.windowFrame != width { host.model.windowFrame = width }
+        host.setCollapsed(width == 0)
         return true
     }
 }
@@ -2746,9 +2808,11 @@ public func flareSidebarCommandBarForTest(_ view: UnsafeMutableRawPointer?, _ qu
     return MainActor.assumeIsolated {
         let host = Unmanaged<ChromiumSidebarHost>.fromOpaque(view).takeUnretainedValue()
         guard host.model.windowFrame != nil else { return false }
-        // A leading "+" opens it as ⌘T does.
+        // A leading "+" opens it as ⌘T does; a leading "=" types into the open bar as a keystroke does (no reopen).
         let text = String(cString: query)
-        host.model.openPalette(text.hasPrefix("+") ? String(text.dropFirst()) : text, newTab: text.hasPrefix("+"))
+        if text.hasPrefix("="), host.model.paletteOpen { host.model.setPaletteQuery(String(text.dropFirst())) }
+        else if text.hasPrefix("=") { host.model.openPalette(String(text.dropFirst())) }
+        else { host.model.openPalette(text.hasPrefix("+") ? String(text.dropFirst()) : text, newTab: text.hasPrefix("+")) }
         fputs("Flare: command bar results: \(host.model.palette.map(\.title).joined(separator: " | "))\n", stderr)
         fputs("Flare: command bar shortcuts: \(host.model.palette.compactMap { item in item.shortcut.map { item.title + " = " + $0 } }.joined(separator: " | "))\n", stderr)
         if submit { host.model.submitPalette() }

@@ -989,15 +989,15 @@ try {
     // The first document used to paint the window's dark backing and was reloaded once to fix it; the engine now paints it white
     // by itself, so the page must still be its original navigation (a reload reports type 'reload').
     check(await app.cdp.evaluate(app.page,"performance.getEntriesByType('navigation')[0].type")==='navigate','the first document is the original navigation, not a repainting reload');
-    // Flare's frame, as in the WebKit app: the page card is inset 10 points from the window edges (0 beside the sidebar); with the sidebar hidden the page runs edge to edge .
+    // Flare's frame, as in the WebKit app: the page card is inset 5 points from the window edges (0 beside the sidebar); with the sidebar hidden the top strip keeps the page 5 points clear of each side.
     const pageWidth = () => app.cdp.evaluate(app.page,'window.innerWidth');
     const full = report.window;
-    check(await until(async()=>Math.abs(await pageWidth()-(full-252))<=1,'page width beside the sidebar'),'the page is laid out in Flare\'s card beside the sidebar, not under it');
+    check(await until(async()=>Math.abs(await pageWidth()-(full-247))<=1,'page width beside the sidebar'),'the page is laid out in Flare\'s card beside the sidebar, not under it');
     await nativeCommand(app,'toggle');
     report = (await nativeCommand(app,'status'))[0];
-    check(report.sidebar===0 && await until(async()=>Math.abs(await pageWidth()-(full))<=1,'page width without sidebar'),'hiding the sidebar gives the card the whole window, edge to edge');
+    check(report.sidebar===0 && await until(async()=>Math.abs(await pageWidth()-(full-10))<=1,'page width without sidebar'),'hiding the sidebar gives the card the whole window less the strip\'s 5-point side insets');
     await nativeCommand(app,'toggle');
-    check(await until(async()=>Math.abs(await pageWidth()-(full-252))<=1,'page width with sidebar again'),'showing the sidebar again reserves its width');
+    check(await until(async()=>Math.abs(await pageWidth()-(full-247))<=1,'page width with sidebar again'),'showing the sidebar again reserves its width');
     {
       // With the sidebar collapsed, the pointer at the window's left edge reveals it over the page (no layout
       // change), and it goes shortly after the pointer leaves it. Pointer positions are given to the same rule the real
@@ -1010,7 +1010,7 @@ try {
         check(!(await peeking()),'the pointer in the page does not reveal the collapsed sidebar');
         await nativeCommand(app,'peek 3 300');
         check(await peeking(),'the pointer at the left edge reveals the collapsed sidebar');
-        check((await nativeCommand(app,'status'))[0].sidebar===0 && await until(async()=>Math.abs(await pageWidth()-(full))<=1,'peek keeps layout'),'the revealed sidebar floats over the page without resizing it');
+        check((await nativeCommand(app,'status'))[0].sidebar===0 && await until(async()=>Math.abs(await pageWidth()-(full-10))<=1,'peek keeps layout'),'the revealed sidebar floats over the page without resizing it');
         await nativeCommand(app,'peek 100 400');
         await new Promise(r=>setTimeout(r,500));
         check(await peeking(),'the revealed sidebar stays while the pointer is inside it');
@@ -1024,9 +1024,9 @@ try {
     check(report.window===full,'the window keeps its frame when the sidebar changes');
     // A wider sidebar gives the page card less room, and the window's frame stays.
     await nativeCommand(app,'ui '+JSON.stringify({operation:'setSidebarWidth',width:300}));
-    check(await until(async()=>Math.abs(await pageWidth()-(full-310))<=1 && (await nativeCommand(app,'status'))[0].sidebar===300,'wider sidebar'),'a wider sidebar takes room from the page card, and the window keeps its frame');
+    check(await until(async()=>Math.abs(await pageWidth()-(full-305))<=1 && (await nativeCommand(app,'status'))[0].sidebar===300,'wider sidebar'),'a wider sidebar takes room from the page card, and the window keeps its frame');
     await nativeCommand(app,'ui '+JSON.stringify({operation:'setSidebarWidth',width:240}));
-    check(await until(async()=>Math.abs(await pageWidth()-(full-250))<=1,'sidebar back to 240'),'the page card returns when the sidebar returns to 240 points');
+    check(await until(async()=>Math.abs(await pageWidth()-(full-245))<=1,'sidebar back to 240'),'the page card returns when the sidebar returns to 240 points');
     // Full screen with the sidebar hidden fills the screen with the page; with it shown, Flare's frame stays.
     const fullScreenReport = async()=>(await nativeCommand(app,'status'))[0];
     try {
@@ -1035,7 +1035,7 @@ try {
     report = await fullScreenReport();
     check(!report.immersive && report.pageSize[0]<report.windowSize[0],'full screen with the sidebar showing keeps Flare\'s frame around the page');
     await nativeCommand(app,'toggle');
-    check(await until(async()=>{const r=await fullScreenReport();return r.immersive===true && Math.abs(r.pageSize[0]-r.windowSize[0])<=1 && Math.abs(r.pageSize[1]-r.windowSize[1])<=1;},'immersive page'),'full screen with the sidebar hidden gives the page the whole window, with no bar or inset');
+    check(await until(async()=>{const r=await fullScreenReport();return r.immersive===true && Math.abs(r.pageSize[0]-r.windowSize[0])<=1 && r.pageSize[1]<=r.windowSize[1] && r.windowSize[1]-r.pageSize[1]<=40;},'immersive page'),'full screen with the sidebar hidden gives the page the whole width, below the docked top strip');
     await nativeCommand(app,'toggle');
     check(await until(async()=>{const r=await fullScreenReport();return r.immersive===false && r.pageSize[0]<r.windowSize[0];},'frame back'),'showing the sidebar in full screen brings Flare\'s frame back');
     await nativeCommand(app,'fullscreen');
@@ -1120,7 +1120,8 @@ try {
     if (process.argv.includes('--patched-cef')) {
       // Needs Flare's CEF patches (cef-patches/): pages are tabs of one Chrome Browser inside Flare's window.
       const firstID = report.ids[0];
-      await nativeCommand(app,'ui '+JSON.stringify({operation:'new'}));
+      // New Tab opens the command bar; what it opens becomes the new tab (as ⌘T then Return does).
+      await nativeCommand(app,'command-bar 1 +'+origin+'/second');
       report = await until(async()=>{const r=await nativeCommand(app,'status');return r.length===1 && r[0].rows===2 ? r[0] : null;},'second page in the Flare window');
       check(report.embedded && report.ids.length===2,'a new page opens as a tab inside Flare\'s window, not in a new window');
       const secondID = report.ids.find(id=>id!==firstID);
@@ -1133,13 +1134,13 @@ try {
       }),'selecting the first page shows it and hides the other');
       await nativeCommand(app,'focus '+secondID);
       check(await until(async()=>await visible(second)==='visible' && await visible(app.page)==='hidden','second page shown'),'selecting the second page switches the window to it');
-      check(Math.abs(await app.cdp.evaluate(second,'window.innerWidth')-(full-250))<=1,'a switched-to page is laid out beside the sidebar too');
+      check(Math.abs(await app.cdp.evaluate(second,'window.innerWidth')-(full-245))<=1,'a switched-to page is laid out beside the sidebar too');
       // The first page owns the window's CefBrowserView; closing it must leave the window and the other page.
       await nativeCommand(app,'focus '+firstID);
       await nativeCommand(app,'close-current');
       report = await until(async()=>{const r=await nativeCommand(app,'status');return r.length===1 && r[0].rows===1 && r[0].ids[0]===secondID ? r[0] : null;},'window after closing the first page');
       check(report.embedded,'closing the first page keeps Flare\'s window with the remaining page');
-      check(await until(async()=>await visible(second)==='visible' && Math.abs(await app.cdp.evaluate(second,'window.innerWidth')-(full-250))<=1,'remaining page shown'),'the remaining page is shown beside the sidebar');
+      check(await until(async()=>await visible(second)==='visible' && Math.abs(await app.cdp.evaluate(second,'window.innerWidth')-(full-245))<=1,'remaining page shown'),'the remaining page is shown beside the sidebar');
       // ⌘T's command bar: what is chosen opens in a new tab of Flare's window.
       const newTabURL = origin+'/tab1';
       await nativeCommand(app,'command-bar 1 +'+newTabURL);

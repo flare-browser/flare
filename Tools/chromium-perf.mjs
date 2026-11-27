@@ -255,7 +255,8 @@ try {
   // Command bar typing: each keystroke's query, one after another.
   const typed = 'quick brown fox paragraph';
   const typeTimes = [];
-  const typeAll = async () => { for (let n = 1; n <= typed.length; n++) typeTimes.push(await settled('command-bar 0 ' + typed.slice(0, n))); };
+  // "=": each query reaches the open bar as a keystroke does (the first one opens it), instead of reopening the bar.
+  const typeAll = async () => { for (let n = 1; n <= typed.length; n++) typeTimes.push(await settled('command-bar 0 =' + typed.slice(0, n))); };
   await measure('commandBarTyping', typeAll);
   workload.commandBarTyping.perKeystroke = stats(typeTimes.splice(0));
 

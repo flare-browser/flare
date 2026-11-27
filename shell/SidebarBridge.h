@@ -15,6 +15,9 @@ bool FlareSidebarShowFeedback(void* view, const uint8_t* message, intptr_t count
 // Flare's own window: the view covers the window and draws Flare's frame with a sidebar of `width` points (0 hides
 // it). A negative width returns to the attached side-panel layout.
 bool FlareSidebarSetWindowFrame(void* view, double width);
+// One frame of a sidebar slide: drawn `width` wide, its contents kept laid out at `layoutWidth` and moved, so a slide
+// frame does not lay the rows out again. A negative `layoutWidth` ends the slide.
+bool FlareSidebarSetSlideFrame(void* view, double width, double layoutWidth);
 // Flare's own window entered or left macOS full screen; with the sidebar hidden the page then fills the screen.
 bool FlareSidebarSetFullScreen(void* view, bool on);
 // Opens the Create a Space panel in the sidebar (called for `beginNewSpace`).

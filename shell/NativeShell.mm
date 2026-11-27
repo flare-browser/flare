@@ -275,6 +275,8 @@ NSMutableDictionary<NSNumber*, FlarePendingPage*>* pendingPages;
 @property(nonatomic) CGFloat pageWidth;
 @property(nonatomic, strong) NSTimer* slideTimer;
 @property(nonatomic) BOOL slidePrimed;
+// During a slide, the width the sidebar's contents stay laid out at (the wider end); -1 otherwise.
+@property(nonatomic) CGFloat slideLayoutWidth;
 // Full screen with the sidebar hidden fills the window with the page (embedded windows only).
 @property(nonatomic) BOOL immersive;
 @property(nonatomic, strong) NSMutableArray* fullScreenObservers;
@@ -295,7 +297,7 @@ NSMutableDictionary<NSNumber*, FlarePendingPage*>* pendingPages;
 static const CGFloat kSidebarSlideProgress[] = {0.62, 0.86, 0.95, 0.99, 1.0};
 static const NSTimeInterval kSidebarSlideFrame = 1.0 / 60.0;
 - (instancetype)init {
-  if ((self = [super init])) _pageWidth = -1;
+  if ((self = [super init])) { _pageWidth = -1; _slideLayoutWidth = -1; }
   return self;
 }
 - (void)showWidth:(CGFloat)width { [self showWidth:width pageWidth:width]; }
@@ -311,7 +313,7 @@ static const NSTimeInterval kSidebarSlideFrame = 1.0 / 60.0;
     [self applyPageChrome];
     FlareViewsHostSetSidebarWidth(_host, (int)pageWidth);
   }
-  if (_sidebar) FlareSidebarSetWindowFrame((__bridge void*)_sidebar, width);
+  if (_sidebar) FlareSidebarSetSlideFrame((__bridge void*)_sidebar, width, _slideLayoutWidth);
   [self syncStrip];
   [self arrange];
 }
@@ -365,6 +367,7 @@ static const NSTimeInterval kSidebarSlideFrame = 1.0 / 60.0;
 - (void)slideFrom:(CGFloat)from to:(CGFloat)target step:(int)step {
   const int steps = (int)(sizeof(kSidebarSlideProgress) / sizeof(kSidebarSlideProgress[0]));
   const CGFloat width = step >= steps - 1 ? target : round(from + (target - from) * kSidebarSlideProgress[step]);
+  _slideLayoutWidth = step >= steps - 1 ? -1 : MAX(from, target);
   // The page takes the larger of its two sizes for the whole slide (the narrower sidebar): a collapse gives the page its
   // final size on the first frame and the sidebar slides away over it; an expansion slides the sidebar in over the page,
   // which takes its final size on the last frame. One page resize per toggle, and the page's edge is never exposed.
@@ -381,7 +384,7 @@ static const NSTimeInterval kSidebarSlideFrame = 1.0 / 60.0;
   if (!_host || width == _sidebarWidth) return;
   if (_embedded) {
     const CGFloat from = _shownWidth;
-    [_slideTimer invalidate]; _slideTimer = nil;
+    [_slideTimer invalidate]; _slideTimer = nil; _slideLayoutWidth = -1;
     _sidebarWidth = width;
     // The first width set while the window is built is not a toggle; later ones on a visible window slide.
     const BOOL animate = _slidePrimed && _host.visible && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion
@@ -910,10 +913,12 @@ static void BoostPickBrowserClosed(int identifier);
   if (!mediaPages.empty()) {
     NSMutableArray* all = [NSMutableArray array];
     for (const auto& browser : browsers_) [all addObject:@(browser->GetIdentifier())];
-    NSDictionary* player = WindowlessLayout(@{@"operation":@"mediaPlayer",@"browsers":all,@"visibleBrowsers":@[@(self.focused)]})[@"media"];
+    // One request answers both: the player to show (the visible page excluded) and every page playing audio.
+    NSDictionary* mediaReply = WindowlessLayout(@{@"operation":@"mediaPlayer",@"browsers":all,@"visibleBrowsers":@[@(self.focused)]});
+    NSDictionary* player = mediaReply[@"media"];
     NSNumber* chosen = [player isKindOfClass:NSDictionary.class] ? player[@"browser"] : nil;
     // Rows of pages playing audio (or muted by the person) carry a mute button, as WebKit's tab rows do.
-    NSArray* playing = WindowlessLayout(@{@"operation":@"mediaPlayer",@"browsers":all,@"visibleBrowsers":@[]})[@"playingBrowsers"];
+    NSArray* playing = mediaReply[@"playingBrowsers"];
     for (NSMutableDictionary* row in rows) {
       row[@"playing"] = @([playing isKindOfClass:NSArray.class] && [playing containsObject:row[@"id"]]);
       auto muted = [self browserWithIdentifier:[row[@"id"] intValue]];

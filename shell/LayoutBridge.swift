@@ -2426,6 +2426,8 @@ enum FlarePerfCounters {
     nonisolated(unsafe) static var counts = [Int](repeating: 0, count: Kind.allCases.count)
     nonisolated(unsafe) static var nanos = [UInt64](repeating: 0, count: Kind.allCases.count)
     nonisolated(unsafe) static var replyBytes = 0
+    /// Layout requests by operation, reported as `op_<name>` counts.
+    nonisolated(unsafe) static var operations: [String: Int] = [:]
     static func add(_ kind: Kind, _ ns: UInt64, bytes: Int = 0) {
         counts[Int(kind.rawValue)] += 1; nanos[Int(kind.rawValue)] += ns; replyBytes += bytes
     }
@@ -2445,6 +2447,7 @@ public func flareLayoutPerfCounters(_ native: UnsafePointer<CChar>?) -> UnsafeMu
     var thread = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &thread)
     let mainCPU = Double(thread.tv_sec) * 1000 + Double(thread.tv_nsec) / 1_000_000
     var report: [String: Any] = ["cpuMs": cpu, "mainThreadCpuMs": mainCPU, "replyBytes": FlarePerfCounters.replyBytes]
+    for (name, count) in FlarePerfCounters.operations { report["op_" + name] = count }
     for kind in FlarePerfCounters.Kind.allCases {
         report["\(kind)Count"] = FlarePerfCounters.counts[Int(kind.rawValue)]
         report["\(kind)Ms"] = Double(FlarePerfCounters.nanos[Int(kind.rawValue)]) / 1_000_000
@@ -2459,6 +2462,7 @@ private func flareLayoutExecuteTimed(_ handle: UnsafeMutableRawPointer?, _ bytes
         guard Thread.isMainThread else { throw ChromiumLayoutFailure(code: "thread", message: "Layout requests must run on the main thread.") }
         guard let handle, let bytes, count > 0, count <= 1_048_576 else { throw ChromiumLayoutFailure(code: "request", message: "The layout request is missing or too large.") }
         let request = try ChromiumLayoutWire.decoder.decode(ChromiumLayoutRequest.self, from: Data(bytes: bytes, count: count))
+        FlarePerfCounters.operations[request.operation.rawValue, default: 0] += 1
         let connection = Unmanaged<ChromiumLayoutConnection>.fromOpaque(handle).takeUnretainedValue()
         var reply = try connection.owner.execute(request)
         if request.sidebar == true, let model = reply.layout {
