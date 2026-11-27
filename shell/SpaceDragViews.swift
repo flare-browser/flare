@@ -82,6 +82,23 @@ struct ChromiumSpaceDragPreview: View {
 
 /// A Space dot in the bottom bar as a drop target: it grows and fills while a page is over it, a ring counts down the
 /// spring-open delay, and a drop moves the pages there.
+/// Reordering Spaces: a Space's mark is dragged along the bottom bar and dropped on another mark to take its place.
+enum ChromiumSpaceReorder {
+    /// The drag carries this text, so a page drop (a bare page id) and a Space drag are never confused.
+    static let prefix = "flare-space:"
+    static func payload(_ id: UUID) -> String { prefix + id.uuidString }
+    static func space(from text: String) -> UUID? {
+        text.hasPrefix(prefix) ? UUID(uuidString: String(text.dropFirst(prefix.count))) : nil
+    }
+    /// Where `moving` goes when dropped on `target`'s mark: it takes the target's place, landing after it when dragged
+    /// rightward and before it when dragged leftward. nil: nothing changes. `.some(nil)`: last.
+    static func anchor(moving: UUID, onto target: UUID, order: [UUID]) -> UUID?? {
+        guard moving != target, let from = order.firstIndex(of: moving), let to = order.firstIndex(of: target) else { return nil }
+        if to < from { return .some(target) }
+        return .some(to + 1 < order.count ? order[to + 1] : nil)
+    }
+}
+
 struct ChromiumSpaceDotDrop: ViewModifier {
     @ObservedObject var model: ChromiumSidebarModel
     @ObservedObject var session: ChromiumSpaceDragSession
@@ -97,6 +114,11 @@ struct ChromiumSpaceDotDrop: ViewModifier {
             .animation(ChromiumSpaceDragMetrics.dotMotion(reduced), value: targeted.on)
             .dropDestination(for: String.self) { items, _ in
                 targeted.on = false
+                if items.count == 1, let moving = ChromiumSpaceReorder.space(from: items[0]) {
+                    guard let anchor = ChromiumSpaceReorder.anchor(moving: moving, onto: space.id, order: layout.spaces.map(\.id)) else { return false }
+                    model.send(.moveWorkspace, workspace: moving, anchor: anchor)
+                    return true
+                }
                 guard items.count == 1, let id = UUID(uuidString: items[0]) else { return false }
                 return model.dropAcrossSpaces(id, into: space.id, placement: nil)
             } isTargeted: { entered in

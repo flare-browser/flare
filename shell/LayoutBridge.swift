@@ -942,6 +942,9 @@ private final class ChromiumLayoutOwner {
             closedPages = try layout.deleteWorkspace(try request.requiredID(), .closeTabs)
         case .setWorkspaceTheme:
             try layout.setWorkspaceTheme(try request.requiredID(), to:request.theme)
+        case .moveWorkspace:
+            // Drag a Space's mark along the bottom bar: it moves before `before` (last when nil). Every window shows the new order.
+            try layout.moveWorkspace(try request.requiredID(), before:request.before)
         case .setWorkspaceGlyph:
             let glyph:WorkspaceGlyph?
             if let raw = request.glyph {
@@ -2205,7 +2208,7 @@ private struct ChromiumLayoutRequest: Decodable {
         case openWindow, closeWindow, snapshot, selectWorkspace, selectTab, nativeWindow, pageInfo, pageWorkspaces
         case createWorkspace, renameWorkspace, deleteWorkspace, createTab, updateTab, pin, favorite, unpin, unfavorite, move, renameTab, closeTab, toggleFolder
         case previewImportFile, commitImport, cancelImport, exportBookmarks
-        case setWorkspaceTheme, setWorkspaceGlyph, setWorkspaceIcon
+        case setWorkspaceTheme, setWorkspaceGlyph, setWorkspaceIcon, moveWorkspace
         case archiveStatus, reopenClosed, restoreArchived, saveWindowSession, reorderTab, prepareSplit, placeSplit, clearSplit, setSplitWeights, toggleSplitExpansion
         case boostStyle, boostScripts, setBoostScript, themeStyle, boostSelector, boostPickScript, siteDataScope, listBoosts, importBoost, saveBoost, setBoostEnabled, deleteBoost, preferences, setTidyDownloads, downloadName, peekDecision, powerups, setPowerup
         case downloadPlan, downloadEvent, downloadResumable, downloadAction, downloads, privateDownloadsEnded, setSetting, profileSettings
@@ -2223,7 +2226,7 @@ private struct ChromiumLayoutRequest: Decodable {
         case clearToday
         var editsWorkspaceAppearance:Bool {
             switch self {
-            case .setWorkspaceTheme,.setWorkspaceGlyph,.setWorkspaceIcon: return true
+            case .setWorkspaceTheme,.setWorkspaceGlyph,.setWorkspaceIcon,.moveWorkspace: return true
             default: return false
             }
         }

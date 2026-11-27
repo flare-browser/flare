@@ -42,6 +42,8 @@ constexpr CGFloat kPeekBottomInset = 12.5;
 constexpr CGFloat kPeekRadius = 8.25;
 // A light tint over a blur of the window behind (not a flat black dim), so the page under Peek stays calm context.
 constexpr CGFloat kPeekDim = 0.18;
+// How much of the blurred backdrop covers the page: below 1 the sharp page shows through, so the blur reads lighter.
+constexpr CGFloat kPeekBlur = 0.5;
 constexpr CGFloat kPeekButton = 33;
 constexpr CGFloat kPeekButtonGap = 10;
 constexpr CGFloat kPeekWindowRadius = 12;
@@ -372,6 +374,7 @@ void FlarePeekOpen(CefRefPtr<CefBrowser> source, NSWindow* window, const std::st
   tint.wantsLayer = YES;
   tint.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:kPeekDim].CGColor;
   [backdrop addSubview:tint];
+  backdrop.alphaValue = kPeekBlur;
   dimView = backdrop;
   shadowView = [[NSView alloc] initWithFrame:PeekCard(root.bounds.size)];
   shadowView.wantsLayer = YES;

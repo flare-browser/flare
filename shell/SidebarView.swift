@@ -73,7 +73,7 @@ struct ChromiumSidebarAction: Codable {
         case select, close, new, toggle, command, unload, importData, exportBookmarks, showArchive, showDownloads, showBoosts, showBoostEditor, installStoreItem, clearSiteData, capture, emulateDevice, showSiteSettings, translatePage, translateSelection
         case mediaToggle, mediaMute, mediaPip, mediaClose
         case selectPage, closePage, pinPage, favoritePage, unpinPage, unfavoritePage, movePage, reorderPage, placePage, splitPage, splitFromSpace, separateSplit
-        case selectWorkspace, createWorkspace, renameWorkspace, deleteWorkspace, dismissProblem, toggleFolder, editWorkspaceTheme, setWorkspaceGlyph
+        case selectWorkspace, createWorkspace, renameWorkspace, deleteWorkspace, dismissProblem, toggleFolder, editWorkspaceTheme, setWorkspaceGlyph, moveWorkspace
         case tidyTabs, undoTidy, tidyTitles, undoTidyTitles, createFolder, renameFolder, deleteFolder, setPageIcon, renamePage, moveToSavedWindow, openInNewWindow
         case resetPinnedTab, resetSpacePinned
         case assignProfile, createProfile, renameProfile, deleteProfile
@@ -178,6 +178,7 @@ final class ChromiumSidebarModel: ObservableObject {
     /// The Create a Space panel covers the page card with the draft's surface (Flare's own window, sidebar shown).
     var coversPage: Bool {
         ChromiumWindowMetrics.coversPage(creating:newSpace != nil || snapshot.emptyWindow == true,sidebar:windowFrame,immersive:immersive)
+            || ChromiumWindowMetrics.coversEmptyWindow(snapshot.emptyWindow == true && newSpace == nil,sidebar:windowFrame)
     }
     /// Flare's own window (--flare-tabbed-views): this view covers the window and draws Flare's frame around the page.
     /// The value is the sidebar width (0 when hidden); nil in an attached side panel.
@@ -963,6 +964,9 @@ enum ChromiumWindowMetrics {
         guard creating, let sidebar else { return false }
         return framed(sidebar:CGFloat(sidebar),immersive:immersive)
     }
+    /// A window with no tabs always hides its blank placeholder page, in Flare's own window, with the sidebar hidden and in
+    /// full screen too: otherwise the placeholder's blank page (black in dark mode) shows instead of the Space's theme.
+    static func coversEmptyWindow(_ empty: Bool, sidebar: Double?) -> Bool { empty && sidebar != nil }
     /// The bottom bar's Space mark when the Space has no glyph or emoji: an 8 pt dot , full strength when chosen and
     /// 40% otherwise, inside the 30 pt `ChromiumSpaceMark.slot` target.
     static let spaceDot: CGFloat = 8
@@ -1449,6 +1453,12 @@ private struct ChromiumWindowChrome: View {
         if model.immersive {
             GeometryReader { geometry in
             ZStack(alignment:.topLeading) {
+                if model.snapshot.emptyWindow == true && model.newSpace == nil {
+                    ChromiumThemeBackdrop(theme:theme,revision:model.themeRevision)
+                        .frame(width:geometry.size.width,height:geometry.size.height)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                    ChromiumEmptyWindowPrompt(model:model,hint:true).frame(width:geometry.size.width,height:geometry.size.height)
+                }
                 if model.nearCorner {
                     ChromiumImmersiveButton { model.send(.toggle) }
                         .frame(width:ChromiumWindowMetrics.cornerButton.width,height:ChromiumWindowMetrics.cornerButton.height)
@@ -1542,14 +1552,16 @@ private struct ChromiumDraftCover: View {
                         .frame(width:card.width,height:card.height)
                         .clipShape(RoundedRectangle(cornerRadius:ChromiumWindowMetrics.cornerRadius,style:.continuous))
                         .offset(x:card.minX,y:card.minY)
-                    ChromiumDraftWash(sidebar:ChromiumWindowMetrics.sidebarPanel(height:size.height,sidebar:sidebar))
-                        .fill(Color.white.opacity(ChromiumWindowMetrics.draftWash),style:FillStyle(eoFill:true))
+                    if sidebar > 0 {
+                        ChromiumDraftWash(sidebar:ChromiumWindowMetrics.sidebarPanel(height:size.height,sidebar:sidebar))
+                            .fill(Color.white.opacity(ChromiumWindowMetrics.draftWash),style:FillStyle(eoFill:true))
+                    }
                 }
                 .frame(width:size.width,height:size.height,alignment:.topLeading)
                 .allowsHitTesting(false).accessibilityHidden(true)
                 .transition(.opacity)
                 if model.snapshot.emptyWindow == true && model.newSpace == nil {
-                    ChromiumEmptyWindowPrompt(model:model).frame(width:card.width,height:card.height).offset(x:card.minX,y:card.minY)
+                    ChromiumEmptyWindowPrompt(model:model,hint:sidebar == 0).frame(width:card.width,height:card.height).offset(x:card.minX,y:card.minY)
                 }
             }
         }
@@ -1558,13 +1570,29 @@ private struct ChromiumDraftCover: View {
     }
 }
 
-/// The empty window over the blank cover: every tab is closed, and the page area is simply blank (no "New Tab" text or button).
-/// ⌘T and the command bar continue; the area keeps an accessibility label so it is not silent to VoiceOver.
+/// The empty window over the blank cover: every tab is closed. With the sidebar showing, its "Drop a tab here or press ⌘T"
+/// row says what to do and the page area stays blank. With the sidebar hidden or in full screen there is no such row, so a
+/// quiet hint is centred on the page area instead. The area keeps an accessibility label so it is not silent to VoiceOver.
 private struct ChromiumEmptyWindowPrompt: View {
     @ObservedObject var model: ChromiumSidebarModel
+    var hint = false
     var body: some View {
-        Color.clear.frame(maxWidth:.infinity,maxHeight:.infinity)
-            .accessibilityElement().accessibilityLabel("No tabs open. Press Command T for a new tab.")
+        ZStack {
+            Color.clear
+            if hint {
+                VStack(spacing:6) {
+                    Text("No tabs open").font(.system(size:15,weight:.semibold))
+                    Text("Press ⌘T for a new tab").font(.system(size:13))
+                        .foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center)
+                .opacity(0.8)
+                .transition(.opacity)
+            }
+        }
+        .frame(maxWidth:.infinity,maxHeight:.infinity)
+        .allowsHitTesting(false)
+        .accessibilityElement().accessibilityLabel("No tabs open. Press Command T for a new tab.")
     }
 }
 
@@ -2805,6 +2833,9 @@ public func flareSidebarPerformAction(_ view: UnsafeMutableRawPointer?, _ bytes:
         guard !host.model.snapshot.isPrivate, let layout = host.model.snapshot.workspaceLayout,
               let profile = action.profile, layout.profiles.contains(where:{$0.id == profile}) else { return false }
         if action.operation == .renameProfile { guard let name = action.name, SessionSanitizer.cleanName(name) != nil else { return false } }
+    case .moveWorkspace:
+        guard !host.model.snapshot.isPrivate, let layout = host.model.snapshot.workspaceLayout, let moving = action.workspace,
+              layout.spaces.contains(where:{$0.id == moving}), action.anchor.map({ anchor in layout.spaces.contains(where:{$0.id == anchor}) }) ?? true else { return false }
     case .selectWorkspace, .renameWorkspace, .deleteWorkspace, .editWorkspaceTheme, .setWorkspaceGlyph, .tidyTabs, .undoTidy, .tidyTitles, .undoTidyTitles, .resetSpacePinned, .assignProfile, .createProfile:
         guard !host.model.snapshot.isPrivate, let layout = host.model.snapshot.workspaceLayout,
               let target = action.workspace, layout.spaces.contains(where:{$0.id == target}) else { return false }
@@ -2974,6 +3005,13 @@ private struct ChromiumSpaceMenu: View {
             }
         }
         Divider()
+        // The same moves as dragging the Space's mark along the bottom bar.
+        let order = layout.spaces.map(\.id)
+        let at = order.firstIndex(of:space.id) ?? 0
+        Button("Move Left") { model.send(.moveWorkspace,workspace:space.id,anchor:order[at - 1]) }.disabled(at == 0)
+        Button("Move Right") { model.send(.moveWorkspace,workspace:space.id,anchor:at + 2 < order.count ? order[at + 2] : nil) }
+            .disabled(at >= order.count - 1)
+        Divider()
         Button("Export Space…") { ChromiumSpaceShare.export(space.id,current:layout.workspace) }
         Button("Import Space…") { ChromiumSpaceShare.importSpace() }
         Divider()
@@ -3025,12 +3063,17 @@ private struct ChromiumSpaceStrip: View {
                     ChromiumSpacePill(space:space,emoji:ChromiumSpaceMark.emoji(space.id == layout.workspace.id ? layout.workspace.icon : nil),
                                       selected:!drafting && space.id == layout.workspace.id,listing:layout.hovers.first(where:{$0.id == space.id}),model:model)
                 }.buttonStyle(SidebarPressStyle(reduced:reduced)).flareFocusRing(radius:16)
+                // Drag a Space's mark onto another to reorder the Spaces (ChromiumSpaceReorder).
+                .draggable(ChromiumSpaceReorder.payload(space.id)) {
+                    ChromiumSpacePill(space:space,emoji:ChromiumSpaceMark.emoji(space.icon),selected:true,model:model)
+                }
                 .help(ChromiumSpaceStripRule.tooltip(name:space.name,emoji:ChromiumSpaceMark.emoji(space.icon),profile:space.profile.flatMap { id in layout.profiles.first(where:{$0.id == id}) }?.name))
                 // Drop a page here to move it to this Space; hold it here to open the Space (SpaceDragViews.swift).
                 .modifier(ChromiumSpaceDotDrop(model:model,session:model.spaceDrag,layout:layout,space:space))
                 .accessibilityLabel("\(space.name), Space").accessibilityAddTraits(space.id == layout.workspace.id ? .isSelected : [])
                 .contextMenu { ChromiumSpaceMenu(model:model,layout:layout,space:space) }
             }
+            .animation(reduced ? nil : .spring(response:0.32,dampingFraction:0.8),value:layout.spaces.map(\.id))
             if drafting {
                 Circle().fill(Color.primary).frame(width:ChromiumWindowMetrics.spaceDot,height:ChromiumWindowMetrics.spaceDot)
                     .frame(width:ChromiumSpaceMark.slot,height:ChromiumSpaceMark.slot)

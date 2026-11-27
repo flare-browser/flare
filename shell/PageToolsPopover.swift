@@ -38,6 +38,8 @@ struct ChromiumPageToolsContext: Equatable {
 
     /// Saved-layout features (Site Styles, Archive, import and export, capture) are for ordinary windows with a layout.
     var offersLibrary: Bool { !isPrivate && hasLayout }
+    /// Site Styles restyle a website, so they need one: an empty window or a blank or internal page has nothing to style.
+    var stylesSite: Bool { offersLibrary && webURL != nil }
     /// The page's web address, for sharing and per-site settings.
     var webURL: URL? {
         guard let text = url?.trimmingCharacters(in: .whitespacesAndNewlines), let value = URL(string: text),
@@ -109,7 +111,7 @@ enum ChromiumPageToolsLayout {
         groups.append(pages)
         if context.offersLibrary {
             groups.append([
-                item("Edit Site Style…", "wand.and.stars", .op(.showBoostEditor)),
+                item("Edit Site Style…", "wand.and.stars", .op(.showBoostEditor), enabled: context.stylesSite),
                 item("Site Style Library…", "square.stack", .op(.showBoosts))
             ])
         }
@@ -525,8 +527,10 @@ private struct ChromiumPageToolsActions: View {
             } else {
                 tile("square.and.arrow.up", enabled: false).help("Share (open a web page first)").accessibilityLabel("Share, unavailable")
             }
-            Button { run(.op(.showBoostEditor)) } label: { tile("wand.and.stars", enabled: context.offersLibrary) }
-                .buttonStyle(.plain).disabled(!context.offersLibrary).flareFocusRing(radius: 10).help("Style this site").accessibilityLabel("Site Style")
+            Button { run(.op(.showBoostEditor)) } label: { tile("wand.and.stars", enabled: context.stylesSite) }
+                .buttonStyle(.plain).disabled(!context.stylesSite).flareFocusRing(radius: 10)
+                .help(context.stylesSite ? "Style this site" : "Site Style (open a web page first)")
+                .accessibilityLabel(context.stylesSite ? "Site Style" : "Site Style, unavailable")
             Menu {
                 ForEach(captures) { entry in Button(entry.title) { run(entry.request) } }
             } label: { tile("camera", enabled: !captures.isEmpty) }

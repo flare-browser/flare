@@ -845,7 +845,9 @@ static void BoostPickBrowserClosed(int identifier);
     [rows addObject:row];
   }
   NSMutableDictionary* state = [@{@"pages":rows,@"selected":@(self.focused),@"isPrivate":@(self.isPrivateWindow),@"isBlank":@(self.blank)} mutableCopy];
-  if (emptyWindow) state[@"emptyWindow"] = @YES;
+  // The empty state also covers a Space with no open page (a new Space, or one whose tabs were all closed) while the
+  // window still holds pages of other Spaces: their page, or a blank one, would otherwise show behind this Space's sidebar.
+  if (emptyWindow || (rows.count == 0 && self.layoutWindow && !self.isPrivateWindow && !self.blank)) state[@"emptyWindow"] = @YES;
   // Media in a page that is not on screen: the layout owner picks the page; Chromium's own tab mute and the title come from here.
   self.mediaRow = nil; self.muteRows = @[];
   if (!mediaPages.empty()) {
@@ -1029,6 +1031,16 @@ static void BoostPickBrowserClosed(int identifier);
     self.workspaceProblem = @"The new page did not use this window's browsing context."; [self refresh]; return nullptr;
   }
   lastCreated_ = browser;
+  // The new tab goes to the saved page's address, never Flare's start page: Chromium's new-tab navigation is redirected
+  // asynchronously and would otherwise land after (and replace) the saved address (Peek's Open as Tab, Quick Window, a
+  // saved tab opened for the first time since launch).
+  if (record) {
+    NSString* address = [self layout:@"pageInfo" fields:@{@"id":record}][@"page"][@"url"];
+    if ([address isKindOfClass:NSString.class] && IsWebAddress(address)) {
+      if (!intendedAddresses) intendedAddresses = [NSMutableDictionary dictionary];
+      intendedAddresses[@(browser->GetIdentifier())] = address;
+    }
+  }
   FlarePendingPage* pending = [[FlarePendingPage alloc] init];
   pending->browser = browser; pending->context = context;
   pending.window = self.window; pending.requestOwner = self; pending.record = record; pending.workspace = workspace; pending.splitGeneration = generation;
@@ -2032,6 +2044,13 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
           browser->GetMainFrame()->LoadURL("about:blank");
           self.workspaceProblem = @"This saved page is not available in the Chromium preview yet.";
         }
+      } else if (first && restoreInitialPage && !selected && browsers_.size() == 1 && !pageRecords[@(browser->GetIdentifier())] &&
+                 !openAddress.length && (initialURL.length == 0 || IsNewTabAddress(initialURL) || [initialURL isEqual:@"about:blank"])) {
+        // Nothing saved to show (a first launch, or a Space with no tabs): open on the empty window, as after closing the last
+        // tab, rather than an "about:blank" tab. The first page becomes the placeholder behind the "No tabs open" cover.
+        emptyPlaceholders.insert(browser->GetIdentifier());
+        browser->GetMainFrame()->LoadURL("about:blank");
+        ScheduleWorkspaceRefresh();
       }
       // Open in New Window: the page's address is shown in this window's own first tab.
       if (openAddress.length && IsWebAddress(openAddress)) browser->GetMainFrame()->LoadURL(openAddress.UTF8String);
@@ -2389,6 +2408,10 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
     NSData* workspaceID = [action[@"workspace"] dataUsingEncoding:NSUTF8StringEncoding];
     FlareLayoutShowTheme(layoutConnection,(__bridge void*)self.window,static_cast<const uint8_t*>(windowID.bytes),windowID.length,static_cast<const uint8_t*>(workspaceID.bytes),workspaceID.length);
     return;
+  }
+  if ([operation isEqual:@"moveWorkspace"]) {
+    [self layout:@"moveWorkspace" fields:@{@"id":action[@"workspace"],@"before":action[@"anchor"] ?: NSNull.null}];
+    ScheduleWorkspaceRefresh(); [self refresh]; return;
   }
   if ([operation isEqual:@"setWorkspaceGlyph"]) {
     [self layout:@"setWorkspaceGlyph" fields:@{@"id":action[@"workspace"],@"glyph":action[@"glyph"] ?: NSNull.null}];

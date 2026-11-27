@@ -16,6 +16,10 @@ func runEmptyWindowTests() {
           "emptywindow: the cover shows only while the placeholder is all that remains")
     check(W.retiresPlaceholder(placeholders: 1, recordedPages: 1) && !W.retiresPlaceholder(placeholders: 1, recordedPages: 0), "emptywindow: a new page retires the placeholder")
     check(ChromiumWindowMetrics.coversPage(creating: true, sidebar: 242, immersive: false), "emptywindow: the empty state uses the Create a Space cover")
+    check(ChromiumWindowMetrics.coversEmptyWindow(true, sidebar: 0) && ChromiumWindowMetrics.coversEmptyWindow(true, sidebar: 242),
+          "emptywindow: with no tabs the page is covered with the sidebar hidden or in full screen too, never a black blank page")
+    check(!ChromiumWindowMetrics.coversEmptyWindow(true, sidebar: nil) && !ChromiumWindowMetrics.coversEmptyWindow(false, sidebar: 0),
+          "emptywindow: the attached side panel and a window with tabs are not covered")
     var ids: [Int32] = [4, 5], closing: [Int32] = [4, 5]
     check(flareWindowNeedsPlaceholder(&ids, 2, &closing, 2, true, false, false) && !flareWindowNeedsPlaceholder(&ids, 2, &closing, 1, true, false, false), "emptywindow: the native bridge applies the same rule")
     let snap = try? JSONDecoder().decode(ChromiumSidebarSnapshot.self, from: Data(#"{"pages":[],"selected":0,"isPrivate":false,"emptyWindow":true}"#.utf8))
@@ -29,6 +33,24 @@ func runEmptyWindowTests() {
     let top = sidebar.components(separatedBy: "private struct ChromiumSidebarTopRow")
     check(top.count > 1 && top[1].prefix(4200).contains(".background(ChromiumWindowDragArea())"), "window drag: the sidebar's top row (beside the traffic lights) moves the window")
     let native = ewSource("shell/NativeShell.mm")
+    typealias R = ChromiumSpaceReorder
+    let (s1, s2, s3) = (UUID(), UUID(), UUID())
+    check(R.space(from: R.payload(s2)) == s2 && R.space(from: s2.uuidString) == nil, "spaces: a Space drag is never read as a page drop, and back")
+    check(R.anchor(moving: s3, onto: s1, order: [s1, s2, s3]) == .some(s1), "spaces: dragged leftward onto a mark, a Space lands before it")
+    check(R.anchor(moving: s1, onto: s2, order: [s1, s2, s3]) == .some(s3) && R.anchor(moving: s1, onto: s3, order: [s1, s2, s3]) == .some(nil),
+          "spaces: dragged rightward onto a mark, a Space lands after it (last when it is the last)")
+    check(R.anchor(moving: s2, onto: s2, order: [s1, s2, s3]) == nil, "spaces: dropped on itself, nothing moves")
+    check(native.contains("[self layout:@\"moveWorkspace\" fields:@{@\"id\":action[@\"workspace\"],@\"before\":action[@\"anchor\"] ?: NSNull.null}]")
+          && sidebar.contains(".draggable(ChromiumSpaceReorder.payload(space.id))") && sidebar.contains("Button(\"Move Left\")"),
+          "spaces: a Space's mark can be dragged, or moved from its menu, to reorder the Spaces")
+    check(native.contains("if (emptyWindow || (rows.count == 0 && self.layoutWindow && !self.isPrivateWindow && !self.blank)) state[@\"emptyWindow\"] = @YES;"),
+          "empty window: a Space with no open page shows the empty state, not another Space's page or a black page")
+    check(native.contains("intendedAddresses[@(browser->GetIdentifier())] = address;\n    }\n  }\n  FlarePendingPage* pending"),
+          "peek: Open as Tab (and any saved page opened anew) loads the page's address, never the start page")
+    check(native.contains("} else if (first && restoreInitialPage && !selected && browsers_.size() == 1") && native.contains("emptyPlaceholders.insert(browser->GetIdentifier());\n        browser->GetMainFrame()->LoadURL(\"about:blank\");"),
+          "empty window: a first launch with nothing saved opens on the empty window, not an about:blank tab")
+    check(sidebar.contains("ChromiumEmptyWindowPrompt(model:model,hint:true)") && sidebar.contains("Press ⌘T for a new tab"),
+          "empty window: full screen and a hidden sidebar show the Space's theme and a ⌘T hint")
     check(native.contains("startupPlaceholders.contains(browser->GetIdentifier())) {") && native.contains("LoadURL(\"about:blank\")"), "empty window: a placeholder goes to a blank page, never the start page or Chromium's landing page")
     check(native.contains("CefRefPtr<CefBrowser> target;\n  for (const auto& browser : browsers_) if (browser->GetIdentifier() == identifier) { target = browser; break; }\n  if (!target) return;"), "close tab: closeIdentifier holds its own CefRefPtr, never an element of browsers_, across FlareNativeWillCloseTab (which appends the placeholder)")
     check(native.contains("[self layout:@\"pageInfo\" fields:@{@\"id\":pageRecords[@(identifier)]}][@\"page\"][@\"closeSuccessor\"]")
@@ -38,7 +60,8 @@ func runEmptyWindowTests() {
           && sidebar.contains("count:SidebarMetrics.favoriteColumns(shownFavorites.count))") && !sidebar.contains("ChromiumFavoriteGhostTile(plus:"),
           "favorites: a drag never adds a slot to a Favorites row, so tiles don't resize mid-drag, and the empty-row slots carry no star")
     check(native.contains("if (blank || !IsWebAddress(url)) return;"), "empty window: a blank page is never saved, so no New Tab row is made for it")
-    check(!sidebar.contains("Text(\"No tabs open\")") && sidebar.contains("No tabs open. Press Command T for a new tab."), "empty window: the page area is blank, with no New Tab text or button")
+    check(sidebar.contains("ChromiumEmptyWindowPrompt(model:model,hint:sidebar == 0)") && sidebar.contains("if hint {") && sidebar.contains("No tabs open. Press Command T for a new tab."),
+          "empty window: with the sidebar showing the page area is blank (the sidebar says what to do); a hint shows only without it")
     check(native.contains("LoadURL(url.length ? url.UTF8String : \"about:blank\")"), "restore: a saved blank page loads a blank page, not Chromium's landing page")
     check(native.contains("startupPlaceholders.insert(browser->GetIdentifier());\n          // The saved page cannot be loaded"), "restore: a saved page that cannot load shows a blank page, not Chromium's landing page")
     check(FlareStartPage.isChromiumNewTabAddress("https://www.google.com/_/chrome/newtab?ie=UTF-8") && FlareStartPage.isChromiumNewTabAddress("https://www.google.co.in/_/chrome/newtab")

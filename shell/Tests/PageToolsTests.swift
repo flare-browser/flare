@@ -19,6 +19,10 @@ private let legacyPageToolsRequests: [ChromiumPageToolsRequest] = [
 
 @MainActor
 func runPageToolsTests(root: URL) {
+    check(!ChromiumPageToolsContext(url: "about:blank").stylesSite && !ChromiumPageToolsContext(url: nil).stylesSite
+          && ChromiumPageToolsContext(url: "https://en.wikipedia.org/wiki/Saturn_V").stylesSite
+          && !ChromiumPageToolsContext(url: "https://example.com", isPrivate: true).stylesSite,
+          "page tools: Site Style is offered only on a web page, never on the empty window or a blank page")
     let full = ChromiumPageToolsContext(url: "https://example.com/a", canReopen: true, canTranslatePage: true, canTranslateSelection: true)
     let reachable = Set(ChromiumPageToolsLayout.overflow(full).flatMap { $0.flatMap(\.requests) }.map(\.debug) + ChromiumPageToolsLayout.directRequests(full).map(\.debug))
     for request in legacyPageToolsRequests { check(reachable.contains(request.debug), "old action \(request.debug) is still reachable") }
