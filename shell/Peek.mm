@@ -32,18 +32,19 @@
 @end
 
 namespace {
-// Peek (window 1280x776): card 65% wide with its right edge 104.5 pt from the window edge, 11.75 pt from the top, 12.5 pt
-// from the bottom, radius 8.25; backdrop dimmed about 40%; round buttons about 33 pt beside the card; open 0.35 s, close 0.217 s.
+// Peek (window 1280x776): card 78% of the window wide (sidebar included), centred on the window, 11.75 pt from the top,
+// 12.5 pt from the bottom, always leaving room for the round buttons beside it, radius 8.25; backdrop blurred and shaded; round buttons about 33 pt beside the card; open 0.35 s, close 0.217 s.
 // The window-corner radius masking the dim and the 10 pt button gap are guesses.
-constexpr CGFloat kPeekWidthFraction = 0.65;
-constexpr CGFloat kPeekRightMarginFraction = 104.5 / 1280.0;
+constexpr CGFloat kPeekWidthFraction = 0.78;
+// Each side keeps at least this much, so the buttons beside the card fit in narrow windows.
+constexpr CGFloat kPeekSideMinimum = 56;
 constexpr CGFloat kPeekTopInset = 11.75;
 constexpr CGFloat kPeekBottomInset = 12.5;
 constexpr CGFloat kPeekRadius = 8.25;
 // A light tint over a blur of the window behind (not a flat black dim), so the page under Peek stays calm context.
-constexpr CGFloat kPeekDim = 0.26;
+constexpr CGFloat kPeekDim = 0.34;
 // How much of the blurred backdrop covers the page: below 1 the sharp page shows through, so the blur reads lighter.
-constexpr CGFloat kPeekBlur = 0.8;
+constexpr CGFloat kPeekBlur = 1.0;
 constexpr CGFloat kPeekButton = 33;
 constexpr CGFloat kPeekButtonGap = 10;
 constexpr CGFloat kPeekWindowRadius = 12;
@@ -178,8 +179,8 @@ class PeekClient : public CefClient, public CefLifeSpanHandler, public CefDispla
 
 // The panel covers its window; the card sits inside it as measured (AppKit coordinates, bottom-left origin).
 NSRect PeekCard(NSSize size) {
-  const CGFloat width = round(size.width * kPeekWidthFraction);
-  const CGFloat x = round(size.width - size.width * kPeekRightMarginFraction - width);
+  const CGFloat width = round(MAX(1, MIN(size.width * kPeekWidthFraction, size.width - 2 * kPeekSideMinimum)));
+  const CGFloat x = round((size.width - width) / 2);
   return NSMakeRect(MAX(0, x), kPeekBottomInset, width, MAX(1, size.height - kPeekTopInset - kPeekBottomInset));
 }
 

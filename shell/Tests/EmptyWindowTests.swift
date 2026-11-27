@@ -80,7 +80,7 @@ func runEmptyWindowTests() {
           && ewSource("shell/PanelKit.swift").contains("func flareDrag(with"), "window drag: every drag area tracks the pointer itself instead of asking the system, so a frameless window moves")
     check(native.contains("if (![value isKindOfClass:NSString.class] || !value.length) return false;"), "IsWebAddress refuses nil before NSURLComponents (a command-bar new tab with no address yet crashed)")
     let peek = ewSource("shell/Peek.mm")
-    check(peek.contains("kPeekBlur = 0.8;") && peek.contains("kPeekDim = 0.26;") && peek.contains("kPeekShadowRadius = 36;"),
+    check(peek.contains("kPeekBlur = 1.0;") && peek.contains("kPeekDim = 0.34;") && peek.contains("kPeekShadowRadius = 36;"),
           "peek: the page behind is clearly blurred and shaded, and the card lifts off it with a deep soft shadow")
     let thin = ewSource("engine/cef-patches/0024-flare-thin-split.patch")
     check(ewSource("engine/cef-patches/series.json").contains("0024-flare-thin-split.patch")
@@ -91,4 +91,7 @@ func runEmptyWindowTests() {
           && native.contains("[(NSView*)responder isDescendantOf:page]) [self.window makeFirstResponder:nil];")
           && native.contains("hidden->GetHost()->SendMouseMoveEvent(leave, true);"),
           "empty Space: switching to a Space with no tabs shows its empty state, takes the keys off the hidden page and clears its link bubble")
+    check(peek.contains("kPeekWidthFraction = 0.78;") && peek.contains("const CGFloat x = round((size.width - width) / 2);")
+          && peek.contains("[panel setFrame:parentWindow.frame display:YES];"),
+          "peek: the card is wide and centred on the whole window, sidebar included")
 }
