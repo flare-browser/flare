@@ -1886,41 +1886,11 @@ private struct ChromiumWorkspaceContent: View {
             })
                 }
         }
-        HStack(spacing:8) {
-            // Section label: the Space name in small caps, then the tab count and a New Tab button.
-            // The Space's icon and name, nothing else.
-            WorkspaceMark(workspace:workspace,size:15).padding(.leading,5)
-            Text(workspace.name).font(SidebarMetrics.font(-0.5,weight:.semibold)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
-            // A window of another profile says so beside the Space name (it was only a tooltip on the Space icon).
-            if let profile = layout.windowProfile.flatMap({ id in layout.profiles.first(where:{ $0.id == id }) }) {
-                Text(profile.name).font(.system(size:11,weight:.medium)).foregroundStyle(.secondary).lineLimit(1)
-                    .padding(.horizontal,6).padding(.vertical,1)
-                    .background(Capsule().fill(Color.primary.opacity(0.10)))
-                    .frame(maxWidth:120).fixedSize(horizontal:true,vertical:false)
-                    .help("Profile: \(profile.name)").accessibilityLabel("Profile \(profile.name)")
-            }
-            Spacer()
-        }.padding(.horizontal,10).padding(.top,4).frame(height:34)
-        // A page from another Space dropped on the name row goes to the end of the pinned area.
-        .modifier(ChromiumSpaceAreaDrop(model:model) { .pinnedEnd })
-        // The whole header row (Space mark, name and the space beside them) offers the Space's menu.
-        .contentShape(Rectangle())
-        .contextMenu {
-                    if let space = layout.spaces.first(where:{ $0.id == workspace.id }) {
-                        ChromiumSpaceMenu(model:model,layout:layout,space:space)
-                        Divider()
-                    }
-                    Button("New Folder") { model.send(.createFolder) }
-                    Button("Reset Pinned Tabs") { model.send(.resetSpacePinned,workspace:workspace.id) }
-                        .disabled(workspace.pinnedPages.isEmpty && workspace.favorites.isEmpty)
-                    if layout.tidyEnabled {
-                        Button("Tidy") { model.send(.tidyTabs,workspace:workspace.id) }.disabled(workspace.tabs.count < 2)
-                        if layout.canUndoTidy { Button("Undo Tidy") { model.send(.undoTidy,workspace:workspace.id) } }
-                    }
-                }
         ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(spacing:SidebarMetrics.rowSpacing) {
+                // Order: Favorites, pinned rows and folders, divider, New Tab, tabs. Pages from another Space dropped on the pinned rows go to the end of the pinned area.
+                VStack(spacing:SidebarMetrics.rowSpacing) {
                 ForEach(SidebarPinSegment.segments(shownPinRows)) { segment in
                     if segment.card {
                         // A folder and its pages sit on one rounded card .
@@ -1936,6 +1906,7 @@ private struct ChromiumWorkspaceContent: View {
                         ForEach(segment.rows) { row in pinRow(row,inCard:false) }
                     }
                 }
+                }.modifier(ChromiumSpaceAreaDrop(model:model) { .pinnedEnd })
                 // Pages from another Space dropped on the divider or the New Tab row go to the top of today's tabs.
                 if filter == nil, let divider = todayDivider { ChromiumTodayDivider(model:model,layout:layout,state:divider).modifier(ChromiumSpaceAreaDrop(model:model) { .todayTop(workspace) }) }
                 SidebarNewTabButton(selected:model.newTabRowSelected,help:"New Tab (⌘T)") { model.send(.new) }.modifier(ChromiumSpaceAreaDrop(model:model) { .todayTop(workspace) })
@@ -3019,6 +2990,8 @@ private struct ChromiumSpaceAreaMenu: View {
         Button("New Tab") { model.send(.new) }
         Button("New Folder") { model.send(.createFolder) }
         Button("New Split") { model.send(.newSplit) }
+        Button("Reset Pinned Tabs") { model.send(.resetSpacePinned,workspace:layout.workspace.id) }
+            .disabled(layout.workspace.pinnedPages.isEmpty && layout.workspace.favorites.isEmpty)
         Divider()
         if layout.tidyEnabled {
             Button("Tidy") { model.send(.tidyTabs,workspace:layout.workspace.id) }.disabled(!plan.tidy)

@@ -17,6 +17,12 @@ func runSidebarCardsTests() {
     check(appearance.contains("enum SiteIconTint") && view.contains("SidebarMetrics.favoriteColumns(shownFavorites.count"), "cards: Favorites fill the row")
     check(view.contains("SidebarPinSegment.segments(shownPinRows)") && view.contains("pinRow(row,inCard:true)"), "cards: a folder and its pages sit on one card")
     check(!view.contains("ChromiumSpaceHeaderControl(model:model,layout:layout)"), "header: no Space dropdown at the top of the sidebar")
+    if let favs = view.range(of: "if !shownFavorites.isEmpty {"), let pins = view.range(of: "SidebarPinSegment.segments(shownPinRows)"),
+       let div = view.range(of: "ChromiumTodayDivider(model:model,layout:layout,state:divider)"), let new = view.range(of: "{ model.send(.new) }.modifier(ChromiumSpaceAreaDrop"),
+       let tabs = view.range(of: "ChromiumSplitPlan.rows(tabs:shownTabIDs") {
+        check(favs.lowerBound < pins.lowerBound && pins.lowerBound < div.lowerBound && div.lowerBound < new.lowerBound && new.lowerBound < tabs.lowerBound, "order: Favorites, pinned, divider, New Tab, tabs")
+    } else { check(false, "order: every sidebar section is present") }
+    check(!view.contains("// Section label: the Space name") && view.contains("{ .pinnedEnd }") && view.contains("{ .favoritesEnd }") || view.contains("placement:.favoritesEnd"), "order: no Space name row between Favorites and pinned; drop targets remain")
     check(view.contains("ChromiumFavoriteGhostTile"), "favorites: dragging shows squircle drop slots")
     check(view.contains("SidebarFolderCardLabel(folder:folder,hovered:hover.on") && view.contains("SidebarFolderCard.spoken(folder)"), "cards: the folder row uses the card and speaks its count")
     check(view.contains("page.playing == true && page.muted != true ? Color.accentColor"), "cards: the row's audio glyph tints while playing")

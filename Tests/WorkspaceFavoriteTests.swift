@@ -58,6 +58,13 @@ private func independentTiles() {
     check(m.savedPage(a)?.customTitle == nil && m.savedPage(a2)?.customTitle == "Study copy", "renaming one workspace's tile leaves the other's alone")
     try! m.setSavedURL(a2, to: "https://a.test/study")
     check(m.savedPage(a)?.url == "https://a.test/" && m.savedPage(a2)?.url == "https://a.test/study", "changing one saved address leaves the other's alone")
+    // Browsing away from home never moves the saved address, and a relaunch (encode, decode) still holds it.
+    try! m.rename(a2, to: "Mine")
+    check(m.updateLive(a2, url: "https://a.test/elsewhere", title: "Elsewhere") && m.savedPage(a2)?.url == "https://a.test/study", "navigating a favorite keeps its saved URL")
+    check(m.savedPage(a2)?.customTitle == "Mine" && m.savedPage(a2)?.displayTitle == "Mine", "a renamed favorite keeps its name when the live title changes")
+    if let data = try? JSONEncoder().encode(m), let back = try? JSONDecoder().decode(BrowserModel.self, from: data) {
+        check(back.savedPage(a2)?.url == "https://a.test/study" && back.savedPage(a2)?.customTitle == "Mine", "relaunch reopens a favorite at its saved URL")
+    } else { check(false, "model round-trips for the relaunch check") }
     check(m.updateLive(a2, url: nil, title: "Live") && m.savedPage(a2)?.title == "Live" && m.savedPage(a)?.title == "Title https://a.test/", "a live title lands on the tile that owns it")
 }
 
