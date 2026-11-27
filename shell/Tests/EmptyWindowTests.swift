@@ -33,6 +33,12 @@ func runEmptyWindowTests() {
     let top = sidebar.components(separatedBy: "private struct ChromiumSidebarTopRow")
     check(top.count > 1 && top[1].prefix(4200).contains(".background(ChromiumWindowDragArea())"), "window drag: the sidebar's top row (beside the traffic lights) moves the window")
     let native = ewSource("shell/NativeShell.mm")
+    let bridge = ewSource("shell/LayoutBridge.swift")
+    check(bridge.contains("if request.operation == .updateTab { store.saveSoon(next) } else { try store.save(next) }")
+          && bridge.contains("document = next\n                store.saveSoon(next)") && bridge.contains("store.flush()"),
+          "perf: tab activity and page titles are saved later off the main thread; structural changes save at once; quit and window close flush")
+    check(bridge.contains("if !includeArchive { projected?.archive = [] }") && bridge.contains("return reply(window: window, includeArchive: true)"),
+          "perf: bridge replies leave out the Archive, except a full snapshot")
     typealias R = ChromiumSpaceReorder
     let (s1, s2, s3) = (UUID(), UUID(), UUID())
     check(R.space(from: R.payload(s2)) == s2 && R.space(from: s2.uuidString) == nil, "spaces: a Space drag is never read as a page drop, and back")

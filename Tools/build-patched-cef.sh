@@ -39,7 +39,11 @@ fi
 # near 30 GB instead of 60; set GN_DEFINES yourself to override.
 # disable_fieldtrial_testing_config matches CEF's official builds (the stock download Flare uses otherwise); without
 # it Chromium turns on experiments such as separate "Aperitif" helper apps that Flare's bundle does not have.
-export GN_DEFINES=${GN_DEFINES:-"symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 disable_fieldtrial_testing_config=true"}
+# is_official_build: without it Chromium turns on DCHECKs everywhere and builds V8 with DEBUG, heap verification and
+# forced slow paths (build/config/dcheck_always_on.gni); measured on 2026-11-27, Speedometer 3.1 scored 7.8 in that
+# build against 51.4 in Chrome. Official builds also use ThinLTO. chrome_pgo_phase=0 because the PGO profiles are only
+# downloaded by a fresh checkout with --with-pgo-profiles; drop it when they are present.
+export GN_DEFINES=${GN_DEFINES:-"is_official_build=true chrome_pgo_phase=0 symbol_level=0 blink_symbol_level=0 v8_symbol_level=0 disable_fieldtrial_testing_config=true"}
 common=(--download-dir=$build --branch=$branch --checkout=$commit --arm64-build --no-debug-build --no-chromium-history)
 # Without debug symbols there is nothing for the symbols archive; packaging it would fail.
 [[ $GN_DEFINES == *symbol_level=0* ]] && common+=(--no-distrib-symbols)

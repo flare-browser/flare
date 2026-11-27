@@ -116,7 +116,7 @@ let partial = '';
 child.stdout.on('data', chunk => {
   text += chunk; partial += chunk;
   const lines = partial.split('\n'); partial = lines.pop();
-  for (const line of lines) if (line.startsWith('FLARE_NATIVE ')) reports.emit('native', JSON.parse(line.slice(11)));
+  for (const line of lines) if (line.startsWith('FLARE_NATIVE ')) reports.emit('native', JSON.parse(line.slice('FLARE_NATIVE '.length)));
 });
 child.stderr.on('data', chunk => { text += chunk; });
 const native = async command => {
@@ -152,16 +152,15 @@ try {
   const status = async () => { const { report } = await native('status'); return report.find(window => window.layoutWindow) ?? report[0]; };
   await until(async () => (await status())?.ids?.length === 1, 'shell registered');
 
-  // 30 tabs: each is Flare's New Tab followed by the page bar navigating it, as a person does; the clock stops when the page's
+  // 30 tabs, one after another; the clock stops when the page's
   // load event reaches the fixture server.
   const opened = [];
   const openStart = performance.now();
   for (let n = 1; n <= tabCount; n++) {
-    const before = (await status()).ids;
     const started = performance.timeOrigin + performance.now();
-    await native('ui ' + JSON.stringify({ operation: 'new' }));
-    await until(async () => { const r = await status(); return r.ids.length === before.length + 1 && !before.includes(r.selected); }, `tab ${n} created`);
-    await native('ui ' + JSON.stringify({ operation: 'navigate', name: `${origin}/tab/${n}` }));
+    // New Tab opens the command bar and the test pipe has no "open in new tab"; a tab made over the debugger takes the
+    // shell's path for any new page (a link opening in a new tab) and is adopted by the sidebar.
+    await cdp.send('Target.createTarget', { url: `${origin}/tab/${n}` });
     await until(() => beacons.get(n), `tab ${n} loaded`);
     opened.push(beacons.get(n) - started);
   }

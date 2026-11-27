@@ -556,10 +556,10 @@ async function start(profile, loadExtension = true, restore = false, anyPage = f
     state.text += chunk; state.partial += chunk;
     const lines = state.partial.split('\n'); state.partial = lines.pop();
     for (const line of lines) {
-      if (line.startsWith('FLARE_NATIVE ')) state.reports.push(JSON.parse(line.slice(11)));
-      if (line.startsWith('FLARE_LAYOUT ')) state.layoutReports.push(JSON.parse(line.slice(11)));
-      if (line.startsWith('FLARE_MENU ')) state.menuReports.push(JSON.parse(line.slice(9)));
-      if (line.startsWith('FLARE_BOOST ')) state.boostReports.push(JSON.parse(line.slice(10)));
+      if (line.startsWith('FLARE_NATIVE ')) state.reports.push(JSON.parse(line.slice(line.indexOf(' ') + 1)));
+      if (line.startsWith('FLARE_LAYOUT ')) state.layoutReports.push(JSON.parse(line.slice(line.indexOf(' ') + 1)));
+      if (line.startsWith('FLARE_MENU ')) state.menuReports.push(JSON.parse(line.slice(line.indexOf(' ') + 1)));
+      if (line.startsWith('FLARE_BOOST ')) state.boostReports.push(JSON.parse(line.slice(line.indexOf(' ') + 1)));
     }
   });
   child.stderr.on('data', chunk => { state.text += chunk; });

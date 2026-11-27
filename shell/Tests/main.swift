@@ -106,7 +106,7 @@ let restored = model(bridge!.request("openWindow", a))
 check(restored.workspace(home)?.name == "Personal" && restored.workspace(work)?.name == "Projects", "shared Spaces survive owner release and restart")
 check(restored.currentWorkspace.id == work, "window Space selection survives restart")
 check(restored.workspace(home)?.favorites.first?.id == first && restored.workspace(work)?.pinnedPages.first?.id == second, "saved page placement and identity survive restart")
-check(restored.archive.first?.id == third, "archive survives restart")
+check(model(bridge!.request("snapshot", a)).archive.first?.id == third, "archive survives restart (the full snapshot carries the Archive)")
 _ = bridge!.request("openWindow", b)
 check(model(bridge!.request("snapshot", b)).currentWorkspace.id == home, "second window restores its independent selection")
 
@@ -420,7 +420,8 @@ fullArchiveModel.workspaces[0].tabs = (0..<BrowserModel.maxTabsPerWorkspace).map
 fullArchiveModel.archive = [ArchivedTab(id:fullArchivedID,url:"https://capacity.example/closed",title:"Keep archived",archivedAt:Date(),lastActiveAt:Date(),workspaceID:fullSpace,workspaceName:"Home",reason:.closed)]
 try DocumentStore<SharedBrowserDocument>(directory:fullArchiveDir).save(SharedBrowserDocument(layout:fullArchiveModel,splits:SplitDocument()))
 let fullArchiveOwner = Bridge(fullArchiveDir)
-let fullArchiveBefore = model(fullArchiveOwner.request("openWindow",fullArchiveWindow))
+_ = fullArchiveOwner.request("openWindow",fullArchiveWindow)
+let fullArchiveBefore = model(fullArchiveOwner.request("snapshot",fullArchiveWindow))
 check(!ok(fullArchiveOwner.request("reopenClosed",fullArchiveWindow)) && model(fullArchiveOwner.request("snapshot",fullArchiveWindow)) == fullArchiveBefore,"a full destination retains the archived entry without evicting another page")
 // Site Style writing needs no window and saves before memory changes.
 let boostDir = root.appendingPathComponent("boosts"), boostWindow = UUID()

@@ -505,7 +505,13 @@ private final class ChromiumLayoutOwner {
             for group in document.splits.groups { if let expansion = group.expansion { expandedSplits[group.id] = expansion } }
         case .unreadable(let reason): loadProblem = reason
         }
+        // Tab activity and page titles are saved a moment later on a background queue; quitting writes what is waiting.
+        terminationObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [store] _ in
+            store.flush()
+        }
     }
+    deinit { if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) } }
+    private var terminationObserver: NSObjectProtocol?
 
     /// Moves every other window whose selected Space is gone to `fallback` and saves it. A save that fails keeps the
     /// in-memory selection (the next launch projects onto a live Space anyway) and is logged.
@@ -593,6 +599,7 @@ private final class ChromiumLayoutOwner {
         if request.operation == .saveWindowSession { try saveWindowSession(frames: request.frames ?? [:]); return ChromiumLayoutReply(ok: true) }
         guard let selection = windows[window] else { throw ChromiumLayoutFailure(code: "window", message: "Open this window before changing its layout.") }
         if request.operation == .closeWindow {
+            store.flush()
             if folderWindow == window { cancelResultFolder() }
             if topicWindow == window { cancelTopicTidy() }
             try selectionStore(window).save(selection)
@@ -603,7 +610,7 @@ private final class ChromiumLayoutOwner {
             preparedSplits.removeValue(forKey: window)
             return ChromiumLayoutReply(ok: true)
         }
-        if request.operation == .snapshot { return reply(window: window) }
+        if request.operation == .snapshot { return reply(window: window, includeArchive: true) }
         if request.operation == .setSplitWeights {
             guard let expected = request.expectedGroup,
                   let index = document.splits.groups.firstIndex(where: { $0.id == expected.id }),
@@ -1180,10 +1187,9 @@ private final class ChromiumLayoutOwner {
             next.layout = layout
             next = next.sanitized()
             if next != document {
-                do { try store.save(next); document = next }
-                catch {
-                    return reply(window: window, warnings: ["This window's selection was saved, but tab activity could not be saved: \(error.localizedDescription)"])
-                }
+                // Only activity times changed: written a moment later on a background queue (`saveSoon`), not on every switch.
+                document = next
+                store.saveSoon(next)
             }
         } else if layout != original {
             var next = document
@@ -1192,8 +1198,9 @@ private final class ChromiumLayoutOwner {
             next.splits = next.splits.reconciled(with: layout)
             next = next.sanitized()
             // Save shared facts before publishing them. A failed save leaves
-            // every connected window on the previous document.
-            try store.save(next)
+            // every connected window on the previous document. A page's new title or address (every navigation) is
+            // written a moment later on a background queue instead.
+            if request.operation == .updateTab { store.saveSoon(next) } else { try store.save(next) }
             document = next
             // A deleted Space must not stay selected in the other windows: they move to the deleting window's Space
             // before the change is announced, so their refresh never sees a dangling selection.
@@ -1827,8 +1834,11 @@ private final class ChromiumLayoutOwner {
             .save(ChromiumWindowIdentity(primary: next, additional: openOrder.filter { $0 != next }, frames: frames, profiles: profiles).sanitized())
     }
 
-    func reply(window: UUID, id: UUID? = nil, warnings: [String] = []) -> ChromiumLayoutReply {
-        let projected = windows[window]?.projecting(document.layout)
+    /// The window's layout after a request. The Archive (up to 10,000 entries) is left out except for a full `snapshot`: no
+    /// other caller reads it, and encoding it made every reply slow once the Archive grew.
+    func reply(window: UUID, id: UUID? = nil, warnings: [String] = [], includeArchive: Bool = false) -> ChromiumLayoutReply {
+        var projected = windows[window]?.projecting(document.layout)
+        if !includeArchive { projected?.archive = [] }
         return ChromiumLayoutReply(ok: true, id: id, layout: projected, splits: document.splits,
             workspace:projected?.selectedWorkspaceID,selectedPage:projected?.selectedID,
             warnings: warnings.isEmpty ? nil : warnings)

@@ -44,6 +44,13 @@ final class DocumentStore<Document: VersionedDocument> {
     /// File signature after our last successful write; nil forces the preserve check on the next save.
     private var lastWritten: StoreFiles.Signature?
 
+    /// Every write runs here, so a deferred write and an immediate one never overlap and `lastWritten` has one owner.
+    private let writer = DispatchQueue(label: "flare.document-store", qos: .utility)
+    private let lock = NSLock()
+    /// The newest document waiting for a deferred write (`saveSoon`), and whether a write for it is scheduled.
+    private var pending: Document?
+    private var pendingScheduled = false
+
     init(directory: URL) { self.directory = directory }
 
     private static func classify(_ data: Data) -> Result<Document, FailureReason> {
@@ -69,9 +76,42 @@ final class DocumentStore<Document: VersionedDocument> {
         }
     }
 
-    /// Writes the document; returns where an unreadable previous file was kept, if this write replaced one.
+    /// Writes the document now; returns where an unreadable previous file was kept, if this write replaced one. A deferred
+    /// write still waiting is dropped: the document saved here is the newer one.
     @discardableResult
     func save(_ document: Document) throws -> URL? {
+        lock.lock(); pending = nil; lock.unlock()
+        return try writer.sync { try write(document) }
+    }
+
+    /// For frequent, low-stakes changes (tab activity times, page titles and addresses): the newest document is written on a
+    /// background queue at most once per `delay`, instead of on every change on the main thread. `flush()` writes it at once.
+    func saveSoon(_ document: Document, delay: TimeInterval = 0.4) {
+        lock.lock()
+        pending = document
+        let schedule = !pendingScheduled
+        pendingScheduled = true
+        lock.unlock()
+        guard schedule else { return }
+        writer.asyncAfter(deadline: .now() + delay) { [weak self] in self?.writePending() }
+    }
+
+    /// Writes a deferred document now (window close, quit). Does nothing when none is waiting.
+    func flush() { writer.sync { writePending() } }
+
+    /// Whether a deferred write is waiting (for tests).
+    var hasPendingWrite: Bool { lock.lock(); defer { lock.unlock() }; return pending != nil }
+
+    private func writePending() {
+        lock.lock()
+        let document = pending
+        pending = nil
+        pendingScheduled = false
+        lock.unlock()
+        if let document { _ = try? write(document) }
+    }
+
+    private func write(_ document: Document) throws -> URL? {
         var preserved: URL?
         if FileManager.default.fileExists(atPath: fileURL.path), StoreFiles.signature(of: fileURL) != lastWritten {
             lastWritten = nil
