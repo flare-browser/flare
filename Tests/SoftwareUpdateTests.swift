@@ -8,7 +8,7 @@ func runSoftwareUpdateTests(root: URL) {
 
     let key = Curve25519.Signing.PrivateKey()
     let publicKey = key.publicKey.rawRepresentation.base64EncodedString()
-    let feed = URL(string: "https://flare-browser.github.io/flare/downloads/release.json")!
+    let feed = URL(string: "https://flare-browser.github.io/downloads/release.json")!
     func manifest(_ version: String = "1.1.0", url: String = "downloads/Flare-1.1.0-macOS-arm64.zip", minimum: String = "13.0") -> UpdateManifest {
         UpdateManifest(version: version, minimumMacOS: minimum, sizeBytes: 200_000_000, sha256: String(repeating: "ab", count: 32),
                        url: url, buildDate: nil, signature: nil)
@@ -23,7 +23,7 @@ func runSoftwareUpdateTests(root: URL) {
         SoftwareUpdate.decide(m, feed: feed, currentVersion: current, systemVersion: mac, publicKey: publicKey)
     }
     let good = signed(manifest())
-    check(decide(good) == .available(good, archive: URL(string: "https://flare-browser.github.io/flare/downloads/Flare-1.1.0-macOS-arm64.zip")!),
+    check(decide(good) == .available(good, archive: URL(string: "https://flare-browser.github.io/downloads/Flare-1.1.0-macOS-arm64.zip")!),
           "a newer signed release resolves its ZIP from the website root")
     let release = signed(manifest(url: "https://github.com/flare-browser/flare/releases/download/v1.1.0/Flare-1.1.0-macOS-arm64.zip"))
     if case .available = decide(release) {} else { check(false, "a signed release may come from the website repository's GitHub releases") }

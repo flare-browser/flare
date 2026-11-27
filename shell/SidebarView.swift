@@ -2716,6 +2716,8 @@ public func flareSidebarSetSuggestionSource(_ view: UnsafeMutableRawPointer?, _ 
 
 @_cdecl("FlareSidebarUpdate")
 public func flareSidebarUpdate(_ view: UnsafeMutableRawPointer?, _ bytes: UnsafePointer<UInt8>?, _ count: Int) -> Bool {
+    let started = DispatchTime.now().uptimeNanoseconds
+    defer { FlarePerfCounters.add(.sidebarUpdate, DispatchTime.now().uptimeNanoseconds - started) }
     guard Thread.isMainThread, let view, let bytes, count > 0, count <= 4_194_304,
           let snapshot = try? JSONDecoder().decode(ChromiumSidebarSnapshot.self,from:Data(bytes:bytes,count:count)),
           (!(snapshot.isPrivate || snapshot.isBlank == true) || snapshot.workspaceLayout == nil), snapshot.pages.count <= BrowserModel.maxWorkspaces * (BrowserModel.maxTabsPerWorkspace + BrowserModel.maxPinnedPerWorkspace + BrowserModel.maxFavorites), Set(snapshot.pages.map(\.id)).count == snapshot.pages.count else { return false }

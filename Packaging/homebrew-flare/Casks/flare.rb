@@ -6,10 +6,10 @@ cask "flare" do
       verified: "github.com/flare-browser/flare/"
   name "Flare"
   desc "Browser with Spaces, split view and Peek"
-  homepage "https://flare-browser.github.io/flare/"
+  homepage "https://flare-browser.github.io/"
 
   livecheck do
-    url "https://flare-browser.github.io/flare/downloads/release.json"
+    url "https://flare-browser.github.io/downloads/release.json"
     strategy :json do |json|
       json["version"]
     end

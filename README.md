@@ -25,10 +25,11 @@ Flare's shared Swift lives in
 Flare requires an Apple Silicon Mac with macOS 13 or later. The easiest way, with no macOS warning:
 
 ```sh
-curl -fsSL https://flare-browser.github.io/flare/install.sh | sh
+curl -fsSL https://flare-browser.github.io/install.sh | sh
 ```
 
-The script reads the website's `release.json`, downloads the ZIP, checks its SHA-256 and the app's code signature,
+The script reads the website's `release.json` ([flare-browser.github.io](https://flare-browser.github.io/), source in
+[flare-browser/flare-browser.github.io](https://github.com/flare-browser/flare-browser.github.io)), downloads the ZIP, checks its SHA-256 and the app's code signature,
 copies `Flare.app` to Applications and opens it. Files fetched by curl aren't quarantined, so macOS doesn't block the
 first launch. With Homebrew: `brew install --cask flare-browser/flare/flare`.
 

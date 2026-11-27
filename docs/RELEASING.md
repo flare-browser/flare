@@ -34,11 +34,12 @@ Keep signing keys and service credentials outside the source tree.
 1. Raise `CFBundleShortVersionString` and `CFBundleVersion` in `Resources/Info.plist` and `shell/mac/app.plist.in`.
 2. Run the tests, build with `Tools/build-chromium.sh`, then
    `python3 Tools/package-chromium-preview.py --source <build>/Release/FlareChromium.app --destination build/Flare.app`.
-3. In the website repository: `cd app && npm run package:flare`. It zips `build/Flare.app` to
+3. In the website repository (`flare-browser/flare-browser.github.io`, checked out beside this one as `../flare-website`):
+   `npm run package:flare`. It zips this repository's `build/Flare.app` to
    `release/Flare-<version>-macOS-arm64.zip`, writes the signed `public/downloads/release.json` (key:
-   `~/.config/flare/update-signing-key.pem`, never committed) and updates the Homebrew cask.
+   `~/.config/flare/update-signing-key.pem`, never committed) and updates the Homebrew cask here.
 4. Create the GitHub release `v<version>` on `flare-browser/flare` and upload the ZIP and its `.sha256`.
-5. Push the website, then push `Packaging/homebrew-flare` to `flare-browser/homebrew-flare`.
+5. Push the website (it publishes https://flare-browser.github.io/ and the update feed), then push `Packaging/homebrew-flare` to `flare-browser/homebrew-flare`.
 6. On a second macOS account: run the curl line, install with Homebrew, try the browser download with Open Anyway,
    and run Check for Updates from the previous version.
 

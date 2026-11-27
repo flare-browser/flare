@@ -20,8 +20,8 @@ struct UpdateManifest: Codable, Equatable {
 }
 
 enum SoftwareUpdate {
-    static let defaultFeed = URL(string: "https://flare-browser.github.io/flare/downloads/release.json")!
-    static let website = URL(string: "https://flare-browser.github.io/flare/")!
+    static let defaultFeed = URL(string: "https://flare-browser.github.io/downloads/release.json")!
+    static let website = URL(string: "https://flare-browser.github.io/")!
     /// Release ZIPs may also come from GitHub releases of the website's repository (GitHub Pages can't hold large files).
     static let releaseHost = "github.com"
     static let releasePath = "/flare-browser/flare/releases/download/"

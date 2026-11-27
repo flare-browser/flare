@@ -448,6 +448,8 @@ public func flareTopStripCreate(_ context: UnsafeMutableRawPointer?, _ action: F
 /// The same snapshot JSON as FlareSidebarUpdate, optionally with "splitPanes".
 @_cdecl("FlareTopStripUpdate")
 public func flareTopStripUpdate(_ view: UnsafeMutableRawPointer?, _ bytes: UnsafePointer<UInt8>?, _ count: Int) -> Bool {
+    let started = DispatchTime.now().uptimeNanoseconds
+    defer { FlarePerfCounters.add(.stripUpdate, DispatchTime.now().uptimeNanoseconds - started) }
     guard Thread.isMainThread, let view, let bytes, count > 0, count <= 4_194_304 else { return false }
     let data = Data(bytes: bytes, count: count)
     guard let snapshot = try? JSONDecoder().decode(ChromiumSidebarSnapshot.self, from: data) else { return false }
