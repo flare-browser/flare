@@ -423,6 +423,13 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
   if ([item.representedObject isEqual:@"IDC_NEW_INCOGNITO_WINDOW"] && FlareNativeOpenPrivateWindow(browser)) return;
   if ([item.representedObject isEqual:@"IDC_NEW_WINDOW"] && FlareNativeNewWindow(browser)) return;
   if ([item.representedObject isEqual:@"IDC_NEW_TAB"] && FlareNativeHandleNewTabCommand(browser)) return;
+  // Commands that act on the page do nothing while an empty Space is shown (its cover hides another Space's page).
+  static NSArray<NSString*>* const pageCommands = @[@"IDC_RELOAD", @"IDC_PRINT", @"IDC_FIND", @"IDC_SAVE_PAGE", @"IDC_ZOOM", @"IDC_VIEW_SOURCE",
+                                                    @"IDC_DEV_TOOLS", @"IDC_BACK", @"IDC_FORWARD", @"IDC_STOP", @"IDC_BOOKMARK_THIS_TAB", @"IDC_COPY_URL"];
+  NSString* name = [item.representedObject isKindOfClass:NSString.class] ? item.representedObject : nil;
+  if (name && FlareNativeShowsEmptySpace(browser)) {
+    for (NSString* prefix in pageCommands) if ([name hasPrefix:prefix]) return;
+  }
   if (const char* find = FlareFindAction(identifier); find && FlareNativeFind(browser, find)) return;
   if (browser && identifier >= 0 && browser->GetHost()->CanExecuteChromeCommand(identifier))
     browser->GetHost()->ExecuteChromeCommand(identifier, CEF_WOD_CURRENT_TAB);

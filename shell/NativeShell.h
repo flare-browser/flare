@@ -17,6 +17,8 @@ void FlareNativeFaviconURLs(CefRefPtr<CefBrowser> browser, const std::vector<std
 void FlareNativeFrameFinished(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame);
 void FlareNativePrepareForQuit();
 void FlareNativeQuitCanceled();
+// The window shows an empty Space: the live page behind its cover belongs to another Space, so page commands skip it.
+bool FlareNativeShowsEmptySpace(CefRefPtr<CefBrowser> browser);
 void FlareNativeBeforeUnloadDecision(CefRefPtr<CefBrowser> browser, bool proceed);
 bool FlareNativeHandleNewTabCommand(CefRefPtr<CefBrowser> browser);
 // Replaces a navigation to Chromium's new tab page with Flare's start page; true when it did (the caller cancels the original).

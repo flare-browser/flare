@@ -3719,12 +3719,17 @@ bool FlareNativeCanReopen(CefRefPtr<CefBrowser> browser) {
   FlareNativeShell* shell = shells[Key(FlareNativeWindowForBrowser(browser))];
   return [[shell layout:@"archiveStatus" fields:@{}][@"canReopen"] boolValue];
 }
+// An empty Space shows its empty state while the page of the Space left behind stays alive behind the cover: that page is
+// not this Space's, so commands that act on "the page" (close, reload, print, find, zoom…) leave it alone.
+bool FlareNativeShowsEmptySpace(CefRefPtr<CefBrowser> browser) {
+  if (!browser) return false;
+  FlareNativeShell* shell = shells[Key(FlareNativeWindowForBrowser(browser))];
+  return shell.layoutWindow && !shell.isPrivateWindow && shell.workspaceReply && ![shell.workspaceReply[@"selectedPage"] isKindOfClass:NSString.class];
+}
 bool FlareNativeCloseSelectedPage(CefRefPtr<CefBrowser> browser) {
   if (!FlareNativeCanTransfer(browser)) return false;
   FlareNativeShell* shell = shells[Key(FlareNativeWindowForBrowser(browser))];
-  // An empty Space shows its empty state while the page of the Space left behind stays alive behind the cover: that page
-  // is not this Space's, so ⌘W leaves it alone.
-  if (shell.workspaceReply && ![shell.workspaceReply[@"selectedPage"] isKindOfClass:NSString.class]) return true;
+  if (FlareNativeShowsEmptySpace(browser)) return true;
   auto selected = [shell selectedBrowser];
   if (!selected || !selected->IsValid()) return true;
   [shell closeIdentifier:selected->GetIdentifier()];

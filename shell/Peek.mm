@@ -321,10 +321,29 @@ void BeginClose(bool animated) {
 - (void)openAsTab:(id)sender { FlarePeekOpenAsTabNow(); }
 @end
 
+// A Peek waiting for the one open over another window to finish closing (see FlarePeekOpen).
+struct PendingPeek { CefRefPtr<CefBrowser> source; __weak NSWindow* window = nil; std::string url; FlarePeekOpenAsTab openAsTab = nullptr; };
+static PendingPeek pendingOpen;
+static void OpenPendingPeek() {
+  PendingPeek next = pendingOpen;
+  pendingOpen = PendingPeek();
+  // Called from the closing Peek's teardown: the new one is created on the next turn of the main queue.
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NSWindow* window = next.window;
+    if (next.source && next.source->IsValid() && window) FlarePeekOpen(next.source, window, next.url, next.openAsTab);
+  });
+}
+
 void FlarePeekOpen(CefRefPtr<CefBrowser> source, NSWindow* window, const std::string& url, FlarePeekOpenAsTab openAsTab) {
   CEF_REQUIRE_UI_THREAD();
   if (!source || !window || url.empty()) return;
   if (panel && closing) return;  // The previous Peek is fading out.
+  if (panel && (peekBrowser || creating) && !closeWhenCreated && window != parentWindow) {
+    // A Peek asked for over another window: the open one closes, and the new one opens over the window that asked.
+    pendingOpen = {source, window, url, openAsTab};
+    FlarePeekCloseThen(OpenPendingPeek);
+    return;
+  }
   if (panel && (peekBrowser || creating) && !closeWhenCreated) {
     // Replace the page in the open Peek rather than stacking previews.
     if (peekBrowser) { ShowPeekLoading(); peekBrowser->GetMainFrame()->LoadURL(url); }

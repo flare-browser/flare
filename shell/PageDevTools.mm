@@ -461,11 +461,23 @@ void BridgeObserver::OnDevToolsEvent(CefRefPtr<CefBrowser>, const CefString& met
   id body = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:params length:size] options:0 error:nil];
   if (![body isKindOfClass:NSDictionary.class] || ![body[@"name"] isEqual:binding_] || ![body[@"payload"] isKindOfClass:NSString.class]) return;
   NSString* payload = body[@"payload"];
-  if (payload.length > 16384) return;
+  if (payload.length > 16384 || ![body[@"executionContextId"] isKindOfClass:NSNumber.class]) return;
   const int browser = browser_;
+  NSNumber* context = body[@"executionContextId"];
   dispatch_async(dispatch_get_main_queue(), ^{
     auto found = bridgeSessions.find(browser);
-    if (found != bridgeSessions.end() && found->second.message) found->second.message(payload);
+    if (found == bridgeSessions.end() || !found->second.message || !found->second.browser->IsValid()) return;
+    // The binding exists in every frame of the page's process, but messages speak for the top page (its origin decides):
+    // a call from a subframe, even a same-site one, is dropped. The calling context answers for itself; `window` and
+    // `window.top` cannot be redefined by the page.
+    NSString* params = JSONString(@{@"expression": @"window === window.top", @"contextId": context, @"returnByValue": @YES, @"silent": @YES});
+    FlareDevToolsCall(found->second.browser, "Runtime.evaluate", ParamsFromJSON(params), ^(bool success, NSData* result) {
+      NSDictionary* answer = success && result.length ? [NSJSONSerialization JSONObjectWithData:result options:0 error:nil] : nil;
+      id top = [answer isKindOfClass:NSDictionary.class] && [answer[@"result"] isKindOfClass:NSDictionary.class] ? answer[@"result"][@"value"] : nil;
+      if (![top isKindOfClass:NSNumber.class] || ![top boolValue]) return;
+      auto still = bridgeSessions.find(browser);
+      if (still != bridgeSessions.end() && still->second.message) still->second.message(payload);
+    });
   });
 }
 
