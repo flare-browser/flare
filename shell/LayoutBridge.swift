@@ -1984,6 +1984,15 @@ private struct ChromiumWindowIdentity: VersionedDocument {
         frames = try values.decodeIfPresent([String: [Double]].self, forKey: .frames) ?? [:]
         profiles = try values.decodeIfPresent([UUID: UUID].self, forKey: .profiles) ?? [:]
     }
+    private enum CodingKeys: String, CodingKey { case version, primary, additional, frames, profiles }
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(version, forKey: .version)
+        try values.encode(primary, forKey: .primary)
+        try values.encode(additional, forKey: .additional)
+        try values.encode(frames, forKey: .frames)
+        try values.encodeSorted(profiles, forKey: .profiles)
+    }
     func sanitized() -> Self {
         var unique: [UUID] = []
         for id in additional where id != primary && !unique.contains(id) { unique.append(id) }

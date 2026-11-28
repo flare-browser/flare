@@ -20,6 +20,16 @@ enum FlareJSON {
     }
 }
 
+extension KeyedEncodingContainer {
+    /// A `[UUID: UUID]` map as JSONEncoder writes it (a flat [key, value, …] list, since UUID keys are not strings), in key
+    /// order. Swift's dictionary order changes from launch to launch; a re-encoded file that differs from the one read is
+    /// taken for a damaged one and copied aside (`DocumentStore.write`), which left a `.preserved` copy on most launches.
+    mutating func encodeSorted(_ map: [UUID: UUID], forKey key: Key) throws {
+        var list = nestedUnkeyedContainer(forKey: key)
+        for (from, to) in map.sorted(by: { $0.key.uuidString < $1.key.uuidString }) { try list.encode(from); try list.encode(to) }
+    }
+}
+
 /// A whole-file, versioned document (history, downloads). Session and settings have their own stores because they
 /// migrate or tolerate missing fields; these are plain logs.
 protocol VersionedDocument: Codable, Equatable {

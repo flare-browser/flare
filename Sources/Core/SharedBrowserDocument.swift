@@ -62,6 +62,14 @@ struct WindowSelectionDocument: VersionedDocument {
     var pages: [UUID: UUID] = [:]
     func sanitized() -> WindowSelectionDocument { self }
 
+    private enum CodingKeys: String, CodingKey { case version, workspace, pages }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encodeIfPresent(workspace, forKey: .workspace)
+        try c.encodeSorted(pages, forKey: .pages)
+    }
+
     init(model: BrowserModel) {
         workspace = model.selectedWorkspaceID
         pages = Dictionary(uniqueKeysWithValues: model.workspaces.compactMap { ws in ws.selectedID.map { (ws.id, $0) } })

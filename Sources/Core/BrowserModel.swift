@@ -34,7 +34,7 @@ extension TabRecord {
     /// A pinned form of an ordinary tab, or nil when it has no page to keep.
     func savedPage(liveURL: String?) -> SavedPage? {
         guard let url = SessionSanitizer.persistableURL(URL(string: liveURL ?? self.url ?? "")) else { return nil }
-        return SavedPage(id: id, url: url, title: title, customTitle: nil)
+        return SavedPage(id: id, url: url, title: title, customTitle: customTitle)
     }
 }
 

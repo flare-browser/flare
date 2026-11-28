@@ -65,10 +65,11 @@ enum SearchEngine: String, Codable, CaseIterable, Equatable {
         }
     }
 
+    /// RFC 3986's unreserved characters, ASCII only. `CharacterSet.alphanumerics` also passes non-ASCII letters ("café",
+    /// "日本語") through unencoded, and on macOS 13 `URL(string:)` returns nil for them, so such a search did nothing.
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
     static func encode(_ query: String) -> String? {
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-        return query.addingPercentEncoding(withAllowedCharacters: allowed)
+        query.addingPercentEncoding(withAllowedCharacters: unreserved)
     }
 
     func searchURL(for query: String) -> URL? {

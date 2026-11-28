@@ -30,6 +30,7 @@ private struct Fixture {
 
 func runModelTests(root: URL) {
     legacyRemovedFeatureTests()
+    stableUUIDMapTests()
     treeTests()
     placementTests()
     dropAndNudgeTests()
@@ -167,6 +168,19 @@ private func placementTests() {
     check(f.model.workspace(ws)?.pinnedPages.first?.url == "https://pin1.test/" && f.model.favorites.map(\.id) == [p2], "favorite → pinned (drag) keeps the saved address, not the live one")
     try! f.model.place(p1, to: .regular(workspace: ws, before: t1), liveURL: "https://live.test/x?y=1")
     check(f.model.workspace(ws)?.tabs.first?.id == p1 && f.model.workspace(ws)?.tabs.first?.url == "https://live.test/x?y=1", "pinned → ordinary takes the live address and the chosen position")
+
+    // A renamed ordinary tab keeps its name when pinned and when unpinned again.
+    let named = f.tab("https://named.test/")
+    try! f.model.rename(named, to: "Budget")
+    try! f.model.pin(named)
+    check(f.model.workspace(ws)?.pinnedPages.first(where: { $0.id == named })?.customTitle == "Budget", "pinning a renamed tab keeps its name")
+    try! f.model.unpin(named, url: nil)
+    check(f.model.workspace(ws)?.tabs.first(where: { $0.id == named })?.customTitle == "Budget", "unpinning keeps the name")
+    try! f.model.favorite(named, url: "https://named.test/")
+    check(f.model.favorites.first(where: { $0.id == named })?.customTitle == "Budget", "a renamed tab made a favorite keeps its name")
+    try! f.model.unfavorite(named, url: nil)
+    check(f.model.workspace(ws)?.tabs.first(where: { $0.id == named })?.customTitle == "Budget", "and back to an ordinary tab")
+    _ = f.model.removeTab(named)
 
     // Conversions need a usable URL; a failed one changes nothing.
     let blank = record(nil)
@@ -780,4 +794,35 @@ private func closeSuccessorTests() {
     let fav = try! { () -> UUID in try f.model.favorite(b, url: "https://b.test/"); return b }()
     _ = f.model.select(fav)
     check(f.model.successorOfClosing(fav) == a, "closing a selected Favorite selects the first ordinary tab")
+}
+
+
+/// Files keyed by UUIDs are written in one order, whatever order the dictionary holds them in: a file that re-encodes
+/// differently from what was read is copied aside as damaged on the next save.
+func stableUUIDMapTests() {
+    let keys = (0..<12).map { _ in UUID() }, values = (0..<12).map { _ in UUID() }
+    var forward: [UUID: UUID] = [:], backward: [UUID: UUID] = [:]
+    backward.reserveCapacity(512)
+    for i in keys.indices { forward[keys[i]] = values[i] }
+    for i in keys.indices.reversed() { backward[keys[i]] = values[i] }
+    var a = WindowSelectionDocument(model: .fresh()), b = a
+    a.pages = forward; b.pages = backward
+    let encodedA = try? FlareJSON.encoder().encode(a), encodedB = try? FlareJSON.encoder().encode(b)
+    check(encodedA != nil && encodedA == encodedB, "window selection pages encode in one order")
+    let back = encodedA.flatMap { try? FlareJSON.decoder().decode(WindowSelectionDocument.self, from: $0) }
+    check(back?.pages == forward && back?.workspace == a.workspace, "window selection round-trips")
+    check(back.flatMap { try? FlareJSON.encoder().encode($0) } == encodedA, "and re-encodes to the same bytes")
+    let legacy = Data(#"{"pages":["\#(keys[0].uuidString)","\#(values[0].uuidString)"],"version":1}"#.utf8)
+    check((try? FlareJSON.decoder().decode(WindowSelectionDocument.self, from: legacy))?.pages == [keys[0]: values[0]], "a file written before still loads")
+
+    var profilesA = ProfileDocument(), profilesB = ProfileDocument()
+    profilesA.assignments = forward; profilesB.assignments = backward
+    let pa = try? FlareJSON.encoder().encode(profilesA), pb = try? FlareJSON.encoder().encode(profilesB)
+    check(pa != nil && pa == pb, "profile assignments encode in one order")
+    check(pa.flatMap { try? FlareJSON.decoder().decode(ProfileDocument.self, from: $0) }?.assignments == forward, "profile assignments round-trip")
+
+    // Search text outside ASCII is percent-encoded by Flare itself (macOS 13's URL(string:) refuses it raw).
+    check(SearchEngine.encode("café 日本") == "caf%C3%A9%20%E6%97%A5%E6%9C%AC", "non-ASCII search text is percent-encoded")
+    check(SearchEngine.google.searchURL(for: "café")?.absoluteString.hasSuffix("caf%C3%A9") == true, "a non-ASCII search has an address")
+    check(SearchEngine.encode("a-b_c.d~e") == "a-b_c.d~e", "unreserved ASCII stays as typed")
 }

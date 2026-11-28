@@ -168,4 +168,11 @@ extension ProfileDocument {
         assignments = try c.decode([UUID: UUID].self, forKey: .assignments)
         pendingDeletionIDs = try c.decodeIfPresent([UUID].self, forKey: .pendingDeletionIDs) ?? []
     }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(profiles, forKey: .profiles)
+        try c.encodeSorted(assignments, forKey: .assignments)
+        try c.encode(pendingDeletionIDs, forKey: .pendingDeletionIDs)
+    }
 }

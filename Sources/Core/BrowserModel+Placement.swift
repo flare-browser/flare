@@ -131,7 +131,7 @@ extension BrowserModel {
             case .pinned: saved = page
             case .regular:
                 record = TabRecord(id: page.id, url: liveURL.flatMap { SessionSanitizer.persistableURL(URL(string: $0)) } ?? page.url,
-                                   title: page.title, lastActiveAt: now)
+                                   title: page.title, customTitle: page.customTitle, lastActiveAt: now)
             }
         case .regular(let tab, let source):
             sourceWS = source
