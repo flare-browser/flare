@@ -19,7 +19,7 @@ struct BoostColorNode: NSViewRepresentable {
     /// restored at the next launch).
     static func dismantleNSView(_ well: CircularColorWell, coordinator: Coordinator) {
         well.deactivate()
-        NSColorPanel.shared.orderOut(nil)
+        if NSColorPanel.sharedColorPanelExists { NSColorPanel.shared.orderOut(nil) }
     }
     func updateNSView(_ well: CircularColorWell, context: Context) {
         context.coordinator.input = self
@@ -42,6 +42,8 @@ struct BoostColorNode: NSViewRepresentable {
             window?.makeFirstResponder(self)
             activate(true)
             let panel = NSColorPanel.shared
+            // Never saved for restoring: it would reopen at the next launch, apart from any editor.
+            panel.isRestorable = false
             panel.worksWhenModal = true
             panel.color = color
             panel.orderFront(nil)

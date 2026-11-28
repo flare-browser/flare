@@ -857,11 +857,15 @@ int main(int argc, char* argv[]) {
     // Flare draws its own tabs. AppKit's window tabbing adds Show Tab Bar, Show All Tabs, Merge All Windows and Move Tab to New
     // Window to the View and Window menus, where they are always disabled.
     NSWindow.allowsAutomaticWindowTabbing = NO;
-    // The shared colour panel belongs to no window of ours: it is never restored at launch (a Site Style editor well opens it
-    // on demand and closing the editor closes it).
-    NSColorPanel.sharedColorPanel.restorable = NO;
-    [NSColorPanel.sharedColorPanel orderOut:nil];
-    // Something outside our code can still show it once the app finishes launching; close it again then and shortly after.
+    // The shared colour panel belongs to no window of ours and is never restored at launch. It is not created here (building
+    // it took tens of milliseconds before the engine could start): the Site Style colour well marks it not restorable when
+    // it opens it, so it is never saved for restoring. A panel restored from an older saved state, or shown by something
+    // outside our code, is closed once the app finishes launching and shortly after.
+    // The theme designer's colour picker opens the same panel: it is made not restorable as soon as it is used or focused.
+    for (NSNotificationName name in @[NSWindowDidBecomeKeyNotification, NSColorPanelColorDidChangeNotification])
+      [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification* note) {
+        if ([note.object isKindOfClass:NSColorPanel.class]) ((NSColorPanel*)note.object).restorable = NO;
+      }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil queue:nil
         usingBlock:^(NSNotification*) {
       for (double delay : {0.0, 0.5, 1.5})
