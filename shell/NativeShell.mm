@@ -529,6 +529,10 @@ static NSMutableDictionary<NSString*, FlareSidebarActions*>* libraryActionBoxes;
 // Set once a quit has started closing pages: pages closing one after another move the browser focus, and that must not
 // be saved as the window's selection (the next launch would select another pane of a split).
 static BOOL quitInProgress = NO;
+// A selected page being closed hands the selection to its neighbour first (closeIdentifier). If its "Leave site?" dialog is
+// answered Stay, the page it was is selected again: otherwise the kept page sits behind another tab's selection, and the next
+// ⌘W closes that other tab. Browser identifier → the kept page's record.
+static NSMutableDictionary<NSNumber*, NSString*>* closeReturns;
 @interface FlareNativeShell : NSObject {
   std::vector<CefRefPtr<CefBrowser>> browsers_;
   // The page the last Flare-created tab opened in (createNativePageForRecord), for openInNewTab.
@@ -2002,7 +2006,11 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
   // neighbour in the same Space) is selected first, so closing the selected page never lands in another Space.
   if (self.layoutWindow && !self.savesNothing && self.focused == identifier && pageRecords[@(identifier)]) {
     NSString* next = [self layout:@"pageInfo" fields:@{@"id":pageRecords[@(identifier)]}][@"page"][@"closeSuccessor"];
-    if ([next isKindOfClass:NSString.class]) [self selectRecord:next];
+    if ([next isKindOfClass:NSString.class]) {
+      if (!closeReturns) closeReturns = [NSMutableDictionary dictionary];
+      closeReturns[@(identifier)] = pageRecords[@(identifier)];
+      [self selectRecord:next];
+    }
   }
   FlareNativeWillCloseTab(target);
   target->GetHost()->CloseBrowser(false);
@@ -3277,6 +3285,7 @@ void FlareNativeBrowserClosed(int identifier) {
   peerCloses.erase(identifier); canceledPeerCloses.erase(identifier);
   [pendingPages removeObjectForKey:@(identifier)];
   [pageRecords removeObjectForKey:@(identifier)];
+  [closeReturns removeObjectForKey:@(identifier)];
   [lastMetadata removeObjectForKey:@(identifier)];
   pages.erase(identifier);
   [owners removeObjectForKey:@(identifier)];
@@ -3319,6 +3328,14 @@ void FlareNativeRunTestCommand(const char* command) {
   if (!shell) shell = shells.allValues.firstObject;
   // Multi-window fixtures name the actual layout owner instead of relying on
   // focus, which can belong to a separate theme designer window.
+  // Runtime checks: close the window of a layout identity, as its close button would (a window showing an empty Space has
+  // no page to close instead).
+  if ([input hasPrefix:@"close-window-at "]) {
+    NSString* target = [input substringFromIndex:@"close-window-at ".length];
+    for (FlareNativeShell* candidate in shells.allValues)
+      if ([candidate.layoutWindow isEqualToString:target]) { [candidate.window performClose:nil]; break; }
+    return;
+  }
   if ([input hasPrefix:@"ui-at "]) {
     NSData* data = [[input substringFromIndex:6] dataUsingEncoding:NSUTF8StringEncoding];
     id envelope = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -3575,9 +3592,12 @@ void FlareNativePrepareForQuit() {
   if (reply) FlareLayoutFreeString(reply);
 }
 void FlareNativeBeforeUnloadDecision(CefRefPtr<CefBrowser> browser, bool proceed) {
+  NSString* kept = closeReturns[@(browser->GetIdentifier())];
+  [closeReturns removeObjectForKey:@(browser->GetIdentifier())];
   if (!proceed) {
     quitInProgress = NO;
     int id = browser->GetIdentifier();
+    if (kept) [shells[Key(FlareNativeWindowForBrowser(browser))] selectRecord:kept];
     explicitCloses.erase(id);
     if (peerCloses.erase(id)) {
       canceledPeerCloses.insert(id);
@@ -5616,6 +5636,7 @@ static bool ShowLibraryFor(CefRefPtr<CefBrowser> browser, const char* section) {
   if (!shell.layoutWindow) shell = FrontNormalShell();
   if (!layoutConnection || !shell.layoutWindow || !shell.window || shell.closingWindow) return false;
   [shell showLibrarySection:[NSString stringWithUTF8String:section]];
+  fprintf(stderr, "Flare: library opened on %s\n", section);
   return true;
 }
 void FlareNativeShowLibrary(CefRefPtr<CefBrowser> browser, const char* section) {

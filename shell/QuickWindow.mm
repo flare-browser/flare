@@ -503,7 +503,10 @@ void FlareQuickWindowCloseAll() {
 size_t FlareQuickWindowSweep(double now) {
   size_t closed = 0;
   for (FlareLittleWindow* window in [littleWindows copy]) {
-    if (window.closing || window.panel.isKeyWindow || !littleHooks.due || !littleHooks.due(window.lastUsed, now)) continue;
+    // The key window counts as in use only while Flare is the active app: a Quick Window left in front when the person moved
+    // to another app stays Flare's key window, and would otherwise never be archived.
+    const bool inUse = window.panel.isKeyWindow && NSApp.isActive;
+    if (window.closing || inUse || !littleHooks.due || !littleHooks.due(window.lastUsed, now)) continue;
     [window closeArchiving:YES];
     closed++;
   }
