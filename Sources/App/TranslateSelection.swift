@@ -25,7 +25,7 @@ enum TranslateSelection {
         host.backgroundColor = .clear
         host.hasShadow = false
         host.level = .floating
-        host.contentViewController = NSHostingController(rootView: TranslationAnchor(text: text) { host.close() })
+        host.contentViewController = NSHostingController(rootView: TranslationAnchor(text: text) { [weak host] in host?.close() })
         if let window {
             host.setFrameOrigin(NSPoint(x: window.frame.midX, y: window.frame.midY + window.frame.height * 0.2))
         }

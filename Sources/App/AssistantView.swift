@@ -28,7 +28,7 @@ struct AssistantView: View {
                 Spacer(minLength: 0)
             }
             output
-            Text("Page text is sent only when you ask, to your configured loopback server. Answers can be wrong.")
+            Text("Page text is sent only when you ask, to the model server you set up. Answers can be wrong.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
