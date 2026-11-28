@@ -76,6 +76,8 @@ final class SoftwareUpdater {
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateError("The download didn’t finish.") }
                 let zip = work.appendingPathComponent("update.zip")
                 try FileManager.default.moveItem(at: downloaded, to: zip)
+                let bytes = (try? FileManager.default.attributesOfItem(atPath: zip.path)[.size] as? NSNumber)?.intValue ?? Int.max
+                guard bytes <= SoftwareUpdate.maxArchiveBytes else { throw UpdateError("The download is larger than any Flare release, so it wasn’t installed.") }
                 guard try SoftwareUpdate.sha256Hex(of: zip) == manifest.sha256.lowercased() else {
                     throw UpdateError("The download doesn’t match its signed checksum, so it wasn’t installed.")
                 }

@@ -27,7 +27,8 @@ enum SoftwareUpdate {
     static let releasePath = "/flare-browser/flare/releases/download/"
     /// Raw Ed25519 public key. Its private half is `~/.config/flare/update-signing-key.pem` on the maintainer's Mac.
     static let publicKey = "ZgGeQRzv1thAlveczvKy5HfL0A8JSVLGWvFfrzvnkS0="
-    /// ZIPs larger than this are refused before downloading.
+    /// ZIPs larger than this are refused: the feed's stated size before downloading (it is not signed, so only a first
+    /// check), and the downloaded file itself before it is checksummed or unpacked.
     static let maxArchiveBytes = 600 * 1024 * 1024
 
     /// `FLARE_UPDATE_FEED` points a development build at a local feed.
