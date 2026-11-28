@@ -1159,7 +1159,7 @@ int main(int argc, char* argv[]) {
           else if ([command isEqualToString:@"quick-window-new"]) { FlareNativeNewQuickWindow(); FlareNativeRunTestCommand("status"); }
           else if ([command isEqualToString:@"quick-window-close"]) { if (!FlareQuickWindowCloseFront()) fprintf(stderr, "Flare: no Quick Window page to close\n"); FlareNativeRunTestCommand("status"); }
           else if ([command hasPrefix:@"quick-window-sweep "]) {
-            fprintf(stderr, "Flare: quick window swept %lu\n", (unsigned long)FlareNativeSweepQuickWindow([command substringFromIndex:17].doubleValue));
+            fprintf(stderr, "Flare: quick window swept %lu\n", (unsigned long)FlareNativeSweepQuickWindow([command substringFromIndex:@"quick-window-sweep ".length].doubleValue));
             FlareNativeRunTestCommand("status");
           }
           else if ([command hasPrefix:@"sweep-idle "]) {

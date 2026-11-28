@@ -55,6 +55,8 @@ process.once('SIGINT', interrupt);
 process.once('SIGTERM', interrupt);
 function check(value, message) { assert.ok(value, message); checks++; console.log(`PASS ${message}`); }
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+// JSON with every object's keys sorted: the layout's encoder does not promise one key order, so raw strings of equal data differ.
+const canonical = value => JSON.stringify(value, (key, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : v);
 async function until(fn, label, timeout = 20000) {
   const end = Date.now() + timeout;
   let last;
@@ -1352,7 +1354,7 @@ try {
     await until(async()=>!(await nativeCommand(app,'status'))[0].ids.includes(restored.native),'restored page closes again');
     // The Archive panel lists the shared archive and restores through the panel's native callback.
     await nativeCommand(app,'ui '+JSON.stringify({operation:'showArchive'}));
-    check(await until(()=>app.text.includes('archive window opened'),'archive panel opens'),'the Archive panel opens from the sidebar');
+    check(await until(()=>app.text.includes('archive window opened')||app.text.includes('library opened on archive'),'archive panel opens'),'the Archive opens from the sidebar (in the Library, or its own window)');
     await nativeCommand(app,'ui '+JSON.stringify({operation:'selectWorkspace',workspace:other}));
     await nativeCommand(app,'archive-restore '+original.record);
     report = await until(async()=>{const r=(await nativeCommand(app,'status'))[0];return r.workspace===home && r.selectedPage===original.record && r.bindings.some(b=>b.record===original.record) ? r:null;},'archive panel restores page and Space');
@@ -1666,7 +1668,7 @@ try {
       await nativeCommand(app,'ui '+JSON.stringify({operation:'selectPage',record:right}));
       await until(async()=>(await splits()).sidebar.hasSplit===true,'selected page is in the split');
       const group = async()=>(await splits()).splits.groups.find(g=>JSON.stringify(g.root).includes(right));
-      const before = JSON.stringify((await group()).root);
+      const before = canonical((await group()).root);
       // The action checker reads the sidebar the native shell last published, which can lag the selection: resend only when it was refused.
       const refusalCount = ()=>app.text.split('Flare: sidebar action was refused').length;
       const toggle = async()=>{
@@ -1682,7 +1684,7 @@ try {
       const focused = branch.children.findIndex(c=>c.tab===right);
       check(branch.weights.length===2 && focused>=0 && branch.weights[focused]===1 && branch.weights[1-focused]<0.01,'the expanded pane takes the area and the other keeps a sliver');
       await until(toggle,'restore accepted');
-      check(await until(async()=>(await splits()).sidebar.splitExpanded===false && JSON.stringify((await group()).root)===before,'split restored'),'Restore Split brings back the saved layout');
+      check(await until(async()=>(await splits()).sidebar.splitExpanded===false && canonical((await group()).root)===before,'split restored'),'Restore Split brings back the saved layout');
       await layoutCommand(app,'clearSplit',window,{id:(await group()).id,expectedSplits:(await splits()).splits});
     }
     {
@@ -1793,7 +1795,7 @@ try {
     await layoutCommand(app,'pin',window,{id:anchorPin,url:origin+'/pin-anchor'});
     await nativeCommand(app,'ui '+JSON.stringify({operation:'placePage',record:anchorPin,name:'pinned',folder:folder.id}));
     await until(async()=>JSON.stringify(findFolder(await pinsJSON()).children).includes(anchorPin),'second page into folder');
-    check(JSON.stringify(await pinsJSON()).indexOf(outer)<JSON.stringify(await pinsJSON()).indexOf('"New Folder"'),'a new folder goes after existing pins');
+    { const pins = JSON.stringify(await pinsJSON()); check(pins.indexOf(outer)<pins.indexOf('"New Folder"'),'a new folder goes after existing pins'); }  // one snapshot: positions in two would not compare
     await nativeCommand(app,'ui '+JSON.stringify({operation:'placePage',record:folder.id,name:'pinned',anchor:outer}));
     check(await until(async()=>{const w=await pinsJSON();const s=JSON.stringify(w);return s.indexOf('"New Folder"')<s.indexOf(outer) && JSON.stringify(findFolder(w).children).includes(mover);},'folder moved'),'a dragged folder moves before a pinned page and keeps its pages');
     await nativeCommand(app,'ui '+JSON.stringify({operation:'renameFolder',folder:folder.id,name:'Reading'}));
@@ -2220,37 +2222,37 @@ try {
           if (await app.cdp.evaluate(boostSession,`document.visibilityState==='visible'`)) break;
         }
         await nativeCommand(app,'ui '+JSON.stringify({operation:'showBoostEditor'}));
-        let state = await editor('site style-state');
+        let state = await editor('boost-state');
         check(state.open && state.canPick && !state.picking,'the Site Style editor opens for the page with a Pick button');
-        state = await editor('site style-pick');
+        state = await editor('boost-pick');
         check(state.picking,'Pick on Page starts a pick');
         check(await until(()=>app.cdp.evaluate(boostSession,`!!document.querySelector('[data-flare-picker]')`),'picker highlight'),'the page shows the picker highlight');
         await app.cdp.evaluate(boostSession,`window.flareQuery({request:JSON.stringify({token:'forged',selector:'.x'}),onSuccess(){},onFailure(){}});true`);
         await app.cdp.evaluate(boostSession,`window.flareQuery({request:JSON.stringify({selector:'.x'}),onSuccess(){},onFailure(){}});true`);
         await delay(300);
-        state = await editor('site style-state');
+        state = await editor('boost-state');
         check(state.picking && state.hidden.length===0,'a message without the pick\'s token is ignored');
         const [px,py] = await app.cdp.evaluate(boostSession,`(()=>{const r=document.querySelector('#victim').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
         await app.cdp.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:px,y:py},boostSession);
         check(await until(()=>app.cdp.evaluate(boostSession,`document.querySelector('[data-flare-picker=label]')?.textContent==='#victim'`),'hover label'),'hovering names the element with its selector');
         for (const type of ['mousePressed','mouseReleased']) await app.cdp.send('Input.dispatchMouseEvent',{type,x:px,y:py,button:'left',clickCount:1},boostSession);
-        state = await until(async()=>{const r=await editor('site style-state');return r.hidden.length ? r : null;},'picked selector');
+        state = await until(async()=>{const r=await editor('boost-state');return r.hidden.length ? r : null;},'picked selector');
         check(state.hidden.length===1 && state.hidden[0]==='#victim' && !state.picking && state.problem===null,'a click puts exactly the element\'s selector into the Site Style editor');
         check(await app.cdp.evaluate(boostSession,`document.querySelectorAll(${JSON.stringify(state.hidden[0])}).length===1`),'the selector matches one element');
         check(await app.cdp.evaluate(boostSession,`!window.__pageClicked && !window.__trap && !document.querySelector('[data-flare-picker]') && !window.__flarePicker`),'the picking click never reaches the page, page-defined traps never run and nothing is left behind');
-        state = await editor('site style-pick');
+        state = await editor('boost-pick');
         await until(()=>app.cdp.evaluate(boostSession,`!!document.querySelector('[data-flare-picker]')`),'second picker');
         for (const type of ['rawKeyDown','keyUp']) await app.cdp.send('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27},boostSession);
-        state = await until(async()=>{const r=await editor('site style-state');return !r.picking ? r : null;},'Escape cancels');
+        state = await until(async()=>{const r=await editor('boost-state');return !r.picking ? r : null;},'Escape cancels');
         check(state.hidden.length===1 && await app.cdp.evaluate(boostSession,`!document.querySelector('[data-flare-picker]')`),'Escape ends the pick, removes the highlight and adds nothing');
-        await editor('site style-pick');
+        await editor('boost-pick');
         await until(()=>app.cdp.evaluate(boostSession,`!!document.querySelector('[data-flare-picker]')`),'third picker');
         await goto(other+'/pick');
-        state = await until(async()=>{const r=await editor('site style-state');return !r.picking ? r : null;},'navigation cancels');
+        state = await until(async()=>{const r=await editor('boost-state');return !r.picking ? r : null;},'navigation cancels');
         check(state.hidden.length===1,'navigating to another origin ends the pick and adds nothing');
-        state = await editor('site style-pick');
+        state = await editor('boost-pick');
         check(!state.picking && state.problem!==null,'a pick cannot start on a page that is not the editor\'s site');
-        await nativeCommand(app,'site style-close');
+        await nativeCommand(app,'boost-close');
         await goto(origin+'/');
 
         // Site icons from OnFaviconURLChange through the shared rules and store; private windows keep none.
@@ -2290,7 +2292,7 @@ try {
         check(await app.cdp.evaluate(boostSession,`document.cookie.includes('flare-other=1') && localStorage.getItem('flare-other-ls')==='keep'`) && await app.cdp.evaluate(boostSession,`caches.keys().then(k=>k.includes('flare-other-cache'))`),'another origin on the same host keeps its cookies, storage and caches');
       } finally {
         if (privateTarget) await app.cdp.send('Target.closeTarget',{targetId:privateTarget.targetId}).catch(()=>{});
-        await nativeCommand(app,'site style-close').catch(()=>{});
+        await nativeCommand(app,'boost-close').catch(()=>{});
         for (const id of boostIDs.splice(0)) await layoutCommand(app,'deleteBoost',window,{id}).catch(()=>{});
         const now = await powerups().catch(()=>null);
         if (now && now.boostsEnabled===false) await togglePower('boostsEnabled').catch(()=>{});
@@ -2441,12 +2443,12 @@ try {
 
           // Layout side: a page of another profile's Space is refused; in the same profile it moves here.
           const guest = await open(origin+'/split-guest','Split guest',projects); made.push(guest.id);
-          const before = JSON.stringify((await layoutNow()).workspaces);
+          const before = canonical((await layoutNow()).workspaces);
           const seen = refusals();
           await nativeCommand(app,'ui '+JSON.stringify({operation:'splitFromSpace',record:guest.id,name:'right'}));
-          check(await until(()=>refusals()>seen,'cross-profile split refused') && JSON.stringify((await layoutNow()).workspaces)===before,'a split with a page of another profile\'s Space is refused by the sidebar and moves nothing');
+          check(await until(()=>refusals()>seen,'cross-profile split refused') && canonical((await layoutNow()).workspaces)===before,'a split with a page of another profile\'s Space is refused by the sidebar and moves nothing');
           const denied = await refused('adoptForSplit',{id:guest.id,target:shownAtStart});
-          check(denied.ok===false && denied.error.code==='profile' && /another Profile/.test(denied.error.message) && JSON.stringify((await layoutNow()).workspaces)===before,'the layout owner refuses it too, naming the profile, and moves nothing');
+          check(denied.ok===false && denied.error.code==='profile' && /another Profile/.test(denied.error.message) && canonical((await layoutNow()).workspaces)===before,'the layout owner refuses it too, naming the profile, and moves nothing');
           await layoutCommand(app,'assignProfile',window,{id:projects});
           await nativeCommand(app,'ui '+JSON.stringify({operation:'selectWorkspace',workspace:home}));
           const offered = (await refused('palette',{name:'split guest',url:origin+'/'})).palette.filter(item=>item.step.operation==='splitFromSpace');
@@ -2457,7 +2459,7 @@ try {
 
           // A blank window is a Default-profile window that saves nothing.
           const targetsBefore = new Set((await app.cdp.targets()).map(t=>t.targetId));
-          const layoutBefore = JSON.stringify(await layoutNow());
+          const layoutBefore = canonical(await layoutNow());
           await nativeCommand(app,'blank-window');
           const blank = await until(async()=>(await nativeCommand(app,'status')).find(w=>w.blank),'blank window');
           check(blank.layoutWindow===null && blank.private===false && blank.profile===null && blank.bindings.length===0 && blank.rows===1,'New Blank Window opens a window with one page and no place in the saved layout');
@@ -2468,13 +2470,13 @@ try {
           await until(()=>app.cdp.evaluate(blankSession,`location.pathname==='/blank-window-page' && document.readyState==='complete'`),'blank window page loaded');
           await delay(1200);
           const during = (await nativeCommand(app,'status')).find(w=>w.blank);
-          check(during.bindings.length===0 && JSON.stringify(await layoutNow())===layoutBefore,'browsing in it adds no page record and changes nothing saved');
+          check(during.bindings.length===0 && canonical(await layoutNow())===layoutBefore,'browsing in it adds no page record and changes nothing saved');
           check((await nativeCommand(app,'status')).filter(w=>w.layoutWindow).length===1 && (await one()).selectedPage===shownAtStart,'the saved window is as it was');
           await app.cdp.send('Target.closeTarget',{targetId:blankTarget.targetId});
           blankTarget = null;
           await until(async()=>(await nativeCommand(app,'status')).length===1,'blank window closed');
           const afterBlank = await layoutNow();
-          check(JSON.stringify(afterBlank)===layoutBefore && !JSON.stringify(afterBlank).includes('blank-window-page'),'closing it discards its tab: nothing reaches the layout or the Archive');
+          check(canonical(afterBlank)===layoutBefore && !JSON.stringify(afterBlank).includes('blank-window-page'),'closing it discards its tab: nothing reaches the layout or the Archive');
           const windowFiles = await fs.readdir(path.join(profile,'FlareLayout')).then(names=>names.filter(n=>/window/i.test(n)),()=>[]);
           check((await Promise.all(windowFiles.map(n=>fs.readFile(path.join(profile,'FlareLayout',n),'utf8').catch(()=>'')))).every(text=>!text.includes('blank-window-page')),'and no window file names it');
         } finally {
@@ -2891,7 +2893,9 @@ try {
     app.child.stdin.write('layout '+JSON.stringify({operation:'deleteProfile',window,id:sideProfile})+'\n');
     check((await until(()=>app.layoutReports.shift(),'refused delete')).error?.code==='profile','a profile with an open window cannot be deleted');
     const sideShell = restoredShells.find(x=>x.profile===sideProfile);
-    await nativeCommand(app,'ui-at '+JSON.stringify({window:sideShell.layoutWindow,action:{operation:'closePage',record:sideShell.selectedPage}}));
+    // Its Space is empty (it shows the empty-Space cover, with no page to close), so the window itself is closed.
+    if (sideShell.selectedPage) await nativeCommand(app,'ui-at '+JSON.stringify({window:sideShell.layoutWindow,action:{operation:'closePage',record:sideShell.selectedPage}}));
+    else app.child.stdin.write('close-window-at '+sideShell.layoutWindow+'\n');
     await until(async()=>{const r=await nativeCommand(app,'status');return r.length===2 ? r : null;},'profile window closed');
     await layoutCommand(app,'deleteProfile',window,{id:sideProfile});
     await stop(app);
