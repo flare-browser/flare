@@ -100,10 +100,18 @@ function family(rootPid) {
   const self = table.find(row => row[0] === rootPid);
   if (self) walk(self[0], self[2]);
   // Physical footprint (what Activity Monitor shows): counts IOSurfaces and compressed pages, and shared pages once.
-  const footprints = pids.length ? [...spawnSync('footprint', [...pids.flatMap(pid => ['-p', String(pid)]), '--format', 'bytes'], { encoding: 'utf8' }).stdout
-    .matchAll(/^\s*phys_footprint:\s+(\d+)/gm)].map(match => +match[1]) : [];
+  // footprint doesn't keep the order of its -p arguments: each process's block starts "Name [pid]: ...", so match by pid.
+  const report = pids.length ? spawnSync('footprint', [...pids.flatMap(pid => ['-p', String(pid)]), '--format', 'bytes'], { encoding: 'utf8' }).stdout : '';
+  const footprints = new Map();
+  let current = null;
+  for (const line of report.split('\n')) {
+    const header = line.match(/^\S.*\[(\d+)\]: .*Footprint:/);
+    if (header) current = +header[1];
+    const value = line.match(/^\s*phys_footprint:\s+(\d+)/);
+    if (value && current !== null && !footprints.has(current)) footprints.set(current, +value[1]);
+  }
   const mb = bytes => Math.round(bytes / 2 ** 20);
-  return { processes, megabytes: Math.round(kilobytes / 1024), footprintMB: mb(footprints.reduce((a, b) => a + b, 0)), browserFootprintMB: mb(footprints[0] ?? 0) };
+  return { processes, megabytes: Math.round(kilobytes / 1024), footprintMB: mb([...footprints.values()].reduce((a, b) => a + b, 0)), browserFootprintMB: mb(footprints.get(rootPid) ?? 0) };
 }
 const stats = values => {
   const sorted = [...values].sort((a, b) => a - b);
