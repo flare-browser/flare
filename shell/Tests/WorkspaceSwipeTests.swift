@@ -60,6 +60,29 @@ func runWorkspaceSwipeSeamTests() {
     model.end()
     check(current == 2 && commits.count == 1, "vertical intent never commits")
 
+    // Released pages hold where the finger left them until a slow owner switches the Space, then slide on from there.
+    var deferred = 0
+    var pending: Int?
+    let slow = WorkspaceSwipeModel(
+        context: { WorkspaceSwipeContext(space: spaces[deferred], index: deferred, count: spaces.count, width: 220) },
+        commit: { target, _ in pending = target })
+    slow.begin(); slow.change(dx: -120, dy: 0); slow.end()
+    check(pending == 1 && slow.settling == -120 && slow.translation == -120 && abs(slow.highlightedIndex - 120.0 / 220) < 0.0001,
+          "a committed release holds its offset until the switch arrives")
+    deferred = 1
+    check(slow.translation == 0 && slow.highlightedIndex == 1, "the switch releases the hold")
+    slow.begin()
+    check(slow.settling == nil, "the next gesture clears any hold")
+    slow.cancel()
+
+    // A quick flick switches before the distance threshold; a slow drag of the same length does not.
+    var flick = WorkspaceSwipe(); flick.begin()
+    for _ in 0..<3 { flick.change(dx: -10, dy: 0) }
+    check(flick.destination(index: 0, count: 3, width: 220) == 1, "a fast short flick switches")
+    var crawl = WorkspaceSwipe(); crawl.begin()
+    for _ in 0..<10 { crawl.change(dx: -3, dy: 0) }
+    check(crawl.destination(index: 0, count: 3, width: 220) == nil, "a slow short drag snaps back")
+
     let detached = WorkspaceSwipeModel()
     detached.begin(); detached.change(dx: -100, dy: 0); detached.end()
     check(!detached.swipe.active && detached.highlightedIndex == 0, "a model without context is inert")

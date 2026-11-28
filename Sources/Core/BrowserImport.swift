@@ -34,11 +34,12 @@ struct ImportedVisit: Equatable, Sendable {
 }
 
 enum ImportSource: String, CaseIterable, Identifiable, Sendable {
-    case chrome, brave, edge, vivaldi, opera, operaGX, chromium, safari, firefox, zen
+    case arc, chrome, brave, edge, vivaldi, opera, operaGX, chromium, safari, firefox, zen
     var id: String { rawValue }
 
     var displayName: String {
         switch self {
+        case .arc: return "Arc"
         case .chrome: return "Google Chrome"
         case .brave: return "Brave"
         case .edge: return "Microsoft Edge"
@@ -68,8 +69,43 @@ enum ImportSource: String, CaseIterable, Identifiable, Sendable {
         case .chromium: return support.appendingPathComponent("Chromium/Default")
         case .opera: return support.appendingPathComponent("com.operasoftware.Opera")
         case .operaGX: return support.appendingPathComponent("com.operasoftware.OperaGX")
-        case .safari, .firefox, .zen: return nil
+        case .arc, .safari, .firefox, .zen: return nil
         }
+    }
+
+    /// The folder this browser keeps its data in. When it exists but macOS refuses to list it, the browser is still
+    /// listed, with a Full Disk Access hint instead of contents.
+    func dataFolder(home: URL) -> URL {
+        let support = Self.support(home)
+        switch self {
+        case .arc: return support.appendingPathComponent("Arc", isDirectory: true)
+        case .chrome: return support.appendingPathComponent("Google/Chrome", isDirectory: true)
+        case .brave: return support.appendingPathComponent("BraveSoftware/Brave-Browser", isDirectory: true)
+        case .edge: return support.appendingPathComponent("Microsoft Edge", isDirectory: true)
+        case .vivaldi: return support.appendingPathComponent("Vivaldi", isDirectory: true)
+        case .chromium: return support.appendingPathComponent("Chromium", isDirectory: true)
+        case .opera: return support.appendingPathComponent("com.operasoftware.Opera", isDirectory: true)
+        case .operaGX: return support.appendingPathComponent("com.operasoftware.OperaGX", isDirectory: true)
+        case .safari: return home.appendingPathComponent("Library/Safari", isDirectory: true)
+        case .firefox: return support.appendingPathComponent("Firefox", isDirectory: true)
+        case .zen: return support.appendingPathComponent("zen", isDirectory: true)
+        }
+    }
+
+    /// The application bundle's file names, as installed in /Applications.
+    var appNames: [String] {
+        switch self {
+        case .chrome: return ["Google Chrome.app"]
+        case .brave: return ["Brave Browser.app"]
+        case .zen: return ["Zen.app", "Zen Browser.app"]
+        default: return [displayName + ".app"]
+        }
+    }
+
+    /// True when the browser's app is in one of `folders` (by default /Applications and ~/Applications).
+    func isInstalled(home: URL, folders: [URL]? = nil) -> Bool {
+        let folders = folders ?? [URL(fileURLWithPath: "/Applications", isDirectory: true), home.appendingPathComponent("Applications", isDirectory: true)]
+        return folders.contains { folder in appNames.contains { FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path) } }
     }
 
     /// The folder holding one subfolder per Firefox-family profile.
@@ -86,6 +122,10 @@ enum ImportSource: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .safari:
             return (home.appendingPathComponent("Library/Safari/Bookmarks.plist"), home.appendingPathComponent("Library/Safari/History.db"))
+        case .arc:
+            // Arc's sidebar (Spaces, pinned tabs, Favorites) is its own JSON file; history is a Chromium database.
+            let arc = dataFolder(home: home)
+            return (arc.appendingPathComponent("StorableSidebar.json"), arc.appendingPathComponent("User Data/Default/History"))
         case .firefox, .zen:
             let places = BrowserImportProfiles.firefoxPlaces(self, home: home).first
             return (places, places)
@@ -161,6 +201,101 @@ enum SafariBookmarks {
         }
         do { return .success(try children(of: root, depth: 0)) }
         catch { return .failure(FailureReason(error.localizedDescription)) }
+    }
+}
+
+/// Arc's StorableSidebar.json: `sidebar.containers[]`, one of which holds `spaces`, `items` and `topAppsContainerIDs`.
+/// Those arrays mix id strings with the objects themselves, so only the objects are read. Each Space names its pinned
+/// and unpinned containers in `containerIDs` ("pinned", id, "unpinned", id); items form a tree through `childrenIds`
+/// (or `parentID`). Favorites (Top Apps) are shared by every Space in Arc and go on the first imported Space.
+enum ArcSidebar {
+    static func parse(_ data: Data) -> Result<[ImportedSpace], FailureReason> {
+        guard data.count <= BookmarkFile.maxBytes,
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let sidebar = object["sidebar"] as? [String: Any],
+              let containers = sidebar["containers"] as? [Any] else {
+            return .failure(FailureReason("Arc’s sidebar file isn’t in the expected format or exceeds 16 MB."))
+        }
+        var spaceObjects: [[String: Any]] = []
+        var items: [String: [String: Any]] = [:]
+        var itemOrder: [String] = []
+        var topApps: [String] = []
+        for case let container as [String: Any] in containers {
+            spaceObjects += (container["spaces"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+            for case let item as [String: Any] in container["items"] as? [Any] ?? [] {
+                guard let id = item["id"] as? String, items[id] == nil else { continue }
+                items[id] = item
+                itemOrder.append(id)
+            }
+            topApps += (container["topAppsContainerIDs"] as? [Any] ?? []).compactMap { $0 as? String }
+        }
+        guard items.count <= BookmarkFile.maxNodes, spaceObjects.count <= BookmarkFile.maxNodes else {
+            return .failure(FailureReason("Arc’s sidebar has too many entries."))
+        }
+        var byParent: [String: [String]] = [:]
+        for id in itemOrder { if let parent = items[id]?["parentID"] as? String { byParent[parent, default: []].append(id) } }
+
+        var count = 0
+        func childIDs(_ id: String) -> [String] {
+            if let ids = items[id]?["childrenIds"] as? [Any] { return ids.compactMap { $0 as? String } }
+            return byParent[id] ?? []
+        }
+        func nodes(under id: String, depth: Int, visiting: Set<String>) throws -> [ImportedNode] {
+            guard depth <= BookmarkFile.maxDepth else { throw FailureReason("Arc’s sidebar is nested too deeply.") }
+            var out: [ImportedNode] = []
+            for child in childIDs(id) where !visiting.contains(child) {
+                guard let item = items[child] else { continue }
+                count += 1
+                guard count <= BookmarkFile.maxNodes else { throw FailureReason("Arc’s sidebar has too many entries.") }
+                let data = item["data"] as? [String: Any] ?? [:]
+                let title = (item["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                if let tab = data["tab"] as? [String: Any] {
+                    guard let url = tab["savedURL"] as? String, !url.isEmpty else { continue }
+                    out.append(.page(title: title ?? tab["savedTitle"] as? String ?? "", url: url))
+                    continue
+                }
+                let inner = try nodes(under: child, depth: depth + 1, visiting: visiting.union([child]))
+                if data["list"] != nil {
+                    if !inner.isEmpty { out.append(.folder(name: title ?? "Folder", children: inner)) }
+                } else {
+                    // Split views and other groupings: keep their pages, without a folder of their own.
+                    out += inner
+                }
+            }
+            return out
+        }
+        func container(_ space: [String: Any], _ key: String) -> String? {
+            let ids = space["containerIDs"] as? [Any] ?? []
+            guard let index = ids.firstIndex(where: { $0 as? String == key }), index + 1 < ids.count else { return nil }
+            return ids[index + 1] as? String
+        }
+        func icon(_ space: [String: Any]) -> String? {
+            let type = (space["customInfo"] as? [String: Any])?["iconType"] as? [String: Any]
+            if let emoji = type?["emoji_v2"] as? String, !emoji.isEmpty { return emoji }
+            if let code = type?["emoji"] as? Int, let scalar = Unicode.Scalar(code) { return String(Character(scalar)) }
+            return nil
+        }
+        do {
+            var spaces: [ImportedSpace] = []
+            for space in spaceObjects {
+                var imported = ImportedSpace(name: (space["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Space", icon: icon(space))
+                if let pinned = container(space, "pinned") { imported.pinned = try nodes(under: pinned, depth: 0, visiting: [pinned]) }
+                if let unpinned = container(space, "unpinned") { imported.tabs = try nodes(under: unpinned, depth: 0, visiting: [unpinned]) }
+                spaces.append(imported)
+            }
+            var favorites: [ImportedNode] = []
+            var seen = Set<String>()
+            for id in topApps {
+                for case .page(let title, let url) in ImportBuilder.flatten(try nodes(under: id, depth: 0, visiting: [id])) where seen.insert(url).inserted {
+                    favorites.append(.page(title: title, url: url))
+                }
+            }
+            if !favorites.isEmpty {
+                if let first = spaces.indices.first(where: { spaces[$0].pageCount > 0 }) ?? spaces.indices.first { spaces[first].favorites = favorites }
+                else { spaces.append(ImportedSpace(name: "Arc Favorites", favorites: favorites)) }
+            }
+            return .success(spaces)
+        } catch { return .failure(FailureReason(error.localizedDescription)) }
     }
 }
 

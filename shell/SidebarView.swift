@@ -73,7 +73,7 @@ struct ChromiumSidebarAction: Codable {
         case select, close, new, toggle, command, unload, importData, exportBookmarks, showArchive, showDownloads, showBoosts, showBoostEditor, installStoreItem, clearSiteData, emulateDevice, showSiteSettings, translatePage, translateSelection
         case mediaToggle, mediaMute, mediaPip, mediaClose
         case selectPage, closePage, pinPage, favoritePage, unpinPage, unfavoritePage, movePage, reorderPage, placePage, splitPage, splitFromSpace, separateSplit
-        case selectWorkspace, createWorkspace, renameWorkspace, deleteWorkspace, dismissProblem, toggleFolder, editWorkspaceTheme, setWorkspaceGlyph, moveWorkspace
+        case selectWorkspace, createWorkspace, renameWorkspace, deleteWorkspace, dismissProblem, toggleFolder, editWorkspaceTheme, setWorkspaceGlyph, setWorkspaceIcon, moveWorkspace
         case tidyTabs, undoTidy, tidyTitles, undoTidyTitles, createFolder, renameFolder, deleteFolder, setPageIcon, renamePage, moveToSavedWindow, openInNewWindow
         case resetPinnedTab, resetSpacePinned
         case assignProfile, createProfile, renameProfile, deleteProfile
@@ -2027,9 +2027,10 @@ private struct ChromiumWorkspaceContent: View {
                     .contextMenu { ChromiumPageMenu(model:model,record:page.id,canSave:true) }
                     .modifier(ChromiumSpaceDragRow(session:model.spaceDrag,id:page.id,shown:workspace.id,folds:false))
                     .draggable(model.spaceDragToken(page.id))
+                    // A tab dropped on a Favorite joins the Favorites beside it. It used to open the two pages in Split
+                    // View, which surprised everyone adding a second Favorite; Split View stays on tab rows.
                     .modifier(ChromiumRowDrop(model:model,record:page.id,height:SidebarMetrics.tileHeight,accepts:{ workspace.selectableIDs.contains($0) }) { moved in
-                        model.multi.clear()
-                        model.send(.splitPage,record:moved,name:"right",anchor:page.id)
+                        model.drop(moved,on:page.id,intent:.after,copy:false)
                     })
                 }
             }
@@ -3031,11 +3032,12 @@ public func flareSidebarPerformAction(_ view: UnsafeMutableRawPointer?, _ bytes:
     case .moveWorkspace:
         guard !host.model.snapshot.isPrivate, let layout = host.model.snapshot.workspaceLayout, let moving = action.workspace,
               layout.spaces.contains(where:{$0.id == moving}), action.anchor.map({ anchor in layout.spaces.contains(where:{$0.id == anchor}) }) ?? true else { return false }
-    case .selectWorkspace, .renameWorkspace, .deleteWorkspace, .editWorkspaceTheme, .setWorkspaceGlyph, .tidyTabs, .undoTidy, .tidyTitles, .undoTidyTitles, .resetSpacePinned, .assignProfile, .createProfile:
+    case .selectWorkspace, .renameWorkspace, .deleteWorkspace, .editWorkspaceTheme, .setWorkspaceGlyph, .setWorkspaceIcon, .tidyTabs, .undoTidy, .tidyTitles, .undoTidyTitles, .resetSpacePinned, .assignProfile, .createProfile:
         guard !host.model.snapshot.isPrivate, let layout = host.model.snapshot.workspaceLayout,
               let target = action.workspace, layout.spaces.contains(where:{$0.id == target}) else { return false }
         if action.operation == .renameWorkspace { guard let name = action.name, SessionSanitizer.cleanName(name) != nil else { return false } }
         if action.operation == .deleteWorkspace { guard layout.spaces.count > 1 else { return false } }
+        if action.operation == .setWorkspaceIcon, let name = action.name, !name.isEmpty { guard SessionSanitizer.cleanIcon(name) != nil else { return false } }
         if action.operation == .assignProfile, let profile = action.profile { guard layout.profiles.contains(where:{$0.id == profile}) else { return false } }
     case .resetPinnedTab:
         guard !host.model.snapshot.isPrivate, let ws = host.model.snapshot.workspaceLayout?.workspace, let record = action.record,
@@ -3132,7 +3134,7 @@ enum ChromiumSpaceStripRule {
     static func showsDot(glyph: WorkspaceGlyph?, emoji: String?) -> Bool { glyph == nil && emoji == nil }
     /// The dot's strength: full when chosen or hovered, else 40%.
     static func dotOpacity(selected: Bool, hovered: Bool, tinted: Bool = false) -> Double { selected || hovered ? 1 : tinted ? 0.7 : ChromiumWindowMetrics.spaceDotIdle }
-    /// The disc: 8 pt, 10 pt (and ringed) when chosen. A Space's emoji or glyph shows only on hover and in its tooltip.
+    /// The disc: 8 pt, 10 pt (and ringed) when chosen. A Space with an emoji or glyph shows that instead.
     static func dotSize(selected: Bool) -> CGFloat { selected ? ChromiumWindowMetrics.spaceDot + 2 : ChromiumWindowMetrics.spaceDot }
     static let ringSize: CGFloat = 17
     /// Alpha of the label-colour outline around a tinted dot: twice the hairline, which reads on either extreme of a theme. An
@@ -3180,7 +3182,12 @@ private struct ChromiumSpaceMenu: View {
         Button("Rename Space…") { model.editName(space) }
         Button("Edit Theme…") { model.send(.editWorkspaceTheme,workspace:space.id) }
         Menu("Change Space Icon") {
-            Button("Use Letter") { model.send(.setWorkspaceGlyph,workspace:space.id) }
+            // Emoji first, as in the New Space panel: the bar shows it in place of the dot.
+            ForEach(ChromiumNewSpaceDraft.emoji,id:\.self) { emoji in
+                Button(ChromiumSpaceMark.emoji(space.icon) == emoji ? "✓ \(emoji)" : emoji) { model.send(.setWorkspaceIcon,workspace:space.id,name:emoji) }
+            }
+            Divider()
+            Button("No Icon") { model.send(.setWorkspaceIcon,workspace:space.id,name:"") }
             ForEach(WorkspaceGlyph.allCases,id:\.self) { glyph in
                 Button { model.send(.setWorkspaceGlyph,workspace:space.id,glyph:glyph) } label: { Label(glyph.title,systemImage:glyph.symbol) }
             }
@@ -3255,7 +3262,7 @@ private struct ChromiumSpaceStrip: View {
         HStack(spacing:2) {
             ForEach(layout.spaces) { space in
                 Button { model.send(.selectWorkspace,workspace:space.id) } label: {
-                    ChromiumSpacePill(space:space,emoji:ChromiumSpaceMark.emoji(space.id == layout.workspace.id ? layout.workspace.icon : nil),
+                    ChromiumSpacePill(space:space,emoji:ChromiumSpaceMark.emoji(space.icon),
                                       selected:!drafting && space.id == layout.workspace.id,listing:layout.hovers.first(where:{$0.id == space.id}),model:model)
                 }.buttonStyle(SidebarPressStyle(reduced:reduced)).flareFocusRing(radius:16)
                 // Drag a Space's mark onto another to reorder the Spaces (ChromiumSpaceReorder).
@@ -3275,7 +3282,7 @@ private struct ChromiumSpaceStrip: View {
                     .accessibilityLabel("New Space").accessibilityAddTraits(.isSelected)
             }
         }.background(alignment:.leading) {
-            let index = gesture.swipe.active ? gesture.highlightedIndex
+            let index = gesture.swipe.active || gesture.settling != nil ? gesture.highlightedIndex
                 : Double(ChromiumSpaceStripRule.capsuleIndex(spaces:layout.spaces.count,current:layout.spaces.firstIndex(where:{$0.id == layout.workspace.id}),drafting:drafting))
             Capsule().fill(Color.primary.opacity(scheme == .dark ? 0.14 : 0.1)).frame(width:ChromiumSpaceMark.slot,height:ChromiumSpaceMark.slot).offset(x:CGFloat(index)*(ChromiumSpaceMark.slot + 2))
                 .animation(gesture.isHorizontal || reduced ? nil : ChromiumSidebarMotion.capsule,value:index)
@@ -3314,11 +3321,14 @@ private struct ChromiumSpacePill: View {
             }
             .popover(isPresented:Binding(get:{ preview.on },set:{ preview.on = $0 }),arrowEdge:.top) { listingView }
     }
-    /// A small disc in the Space's theme colour (the primary colour without a theme); ringed and a touch larger when
-    /// chosen. A Space's glyph or emoji replaces the disc only while the pointer is on it.
+    /// A Space's emoji or glyph, as in Arc: grey and quiet until chosen or under the pointer, then in full colour.
+    /// Without one, a small disc in the Space's theme colour (the primary colour without a theme), ringed when chosen.
     @ViewBuilder private var mark: some View {
-        if hover.on, !ChromiumSpaceStripRule.showsDot(glyph:space.glyph,emoji:emoji) {
+        if !ChromiumSpaceStripRule.showsDot(glyph:space.glyph,emoji:emoji) {
             ChromiumSpaceDotMark(badge:space.badge,glyph:space.glyph,emoji:emoji)
+                .saturation(selected || hover.on ? 1 : 0)
+                .opacity(selected || hover.on ? 1 : 0.5)
+                .scaleEffect(hover.on && !selected && !reduced ? 1.08 : 1)
         } else {
             let size = ChromiumSpaceStripRule.dotSize(selected:selected)
             ZStack {

@@ -11,7 +11,22 @@ struct BrowserImportProfile: Identifiable, Equatable, Sendable {
 
 enum BrowserImportProfiles {
     /// Only profile metadata is read here. Bookmark and history contents are read after selection.
-    static func discover(_ source: ImportSource, home: URL) -> [BrowserImportProfile] {
+    /// `installed` lists a browser whose app is installed and whose data folder exists even when no profile in it has
+    /// bookmarks or history yet; nil checks /Applications and ~/Applications.
+    static func discover(_ source: ImportSource, home: URL, installed: Bool? = nil) -> [BrowserImportProfile] {
+        let found = profiles(source, home: home)
+        guard found.isEmpty else { return found }
+        let folder = source.dataFolder(home: home)
+        // macOS hides other apps' data from apps without Full Disk Access; the folder itself stays visible. List the
+        // browser anyway so its preview can explain what to allow.
+        let denied = [folder, source.chromiumProfile(home: home)].compactMap({ $0 }).first(where: folderUnreadable)
+        guard denied != nil || (FileManager.default.fileExists(atPath: folder.path) && (installed ?? source.isInstalled(home: home))) else { return [] }
+        let files = source.files(home: home)
+        return [BrowserImportProfile(source: source, name: "Default", directory: denied ?? source.chromiumProfile(home: home) ?? folder,
+                                     structure: files.structure, history: files.history)]
+    }
+
+    private static func profiles(_ source: ImportSource, home: URL) -> [BrowserImportProfile] {
         let fm = FileManager.default
         if source == .firefox || source == .zen {
             return firefoxPlaces(source, home: home).map { places in
@@ -22,8 +37,7 @@ enum BrowserImportProfiles {
         guard let defaultProfile = source.chromiumProfile(home: home) else {
             let files = source.files(home: home)
             let present = [files.structure, files.history].compactMap({ $0 }).contains(where: { fm.fileExists(atPath: $0.path) })
-            // macOS hides ~/Library/Safari's files from apps without Full Disk Access; the folder itself stays visible.
-            guard present || (source == .safari && folderUnreadable(home.appendingPathComponent("Library/Safari", isDirectory: true))), let anchor = files.structure ?? files.history else { return [] }
+            guard present, let anchor = files.structure ?? files.history else { return [] }
             return [BrowserImportProfile(source: source, name: "Default", directory: anchor.deletingLastPathComponent(), structure: files.structure, history: files.history)]
         }
         if source.hasSingleProfile {
@@ -63,7 +77,7 @@ enum BrowserImportProfiles {
     }
 
     /// True when `folder` exists but macOS refuses to list it, which is what a missing Full Disk Access grant looks like
-    /// for ~/Library/Safari: the folder stays visible, its files do not.
+    /// for ~/Library/Safari or another browser's data folder: the folder stays visible, its files do not.
     static func folderUnreadable(_ folder: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: folder.path) else { return false }
         do { _ = try FileManager.default.contentsOfDirectory(atPath: folder.path); return false }

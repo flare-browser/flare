@@ -22,6 +22,8 @@ struct LibraryColumn: Identifiable, Equatable {
     var name: String
     var badge: String
     var glyph: WorkspaceGlyph?
+    /// The Space's emoji, shown in place of the letter.
+    var emoji: String? = nil
     var profileName: String
     var isCurrent: Bool
     var selectedID: UUID?
@@ -53,7 +55,7 @@ enum LibraryProjection {
             today = today.filter { matches($0, query) }
             if pinned.isEmpty && today.isEmpty { return nil }
         }
-        return LibraryColumn(id: space.id, name: space.name, badge: space.plainBadge, glyph: space.glyph,
+        return LibraryColumn(id: space.id, name: space.name, badge: space.plainBadge, glyph: space.glyph, emoji: ChromiumSpaceMark.emoji(space.icon),
                              profileName: profileName(of: space.id, in: data), isCurrent: space.id == data.current,
                              selectedID: space.selectedID, pinned: pinned, today: today, hasToday: !space.tabs.isEmpty)
     }
@@ -129,7 +131,7 @@ enum LibraryRoute: Equatable {
 /// Sidebar action JSON (`ChromiumSidebarAction` keys; UUIDs uppercase). Nil fields are left out.
 enum LibraryActions {
     static func data(_ operation: String, record: UUID? = nil, workspace: UUID? = nil, profile: UUID? = nil, name: String? = nil,
-                     command: String? = nil, newTab: Bool? = nil, enabled: Bool? = nil, folder: UUID? = nil) -> Data {
+                     command: String? = nil, newTab: Bool? = nil, enabled: Bool? = nil, folder: UUID? = nil, anchor: UUID? = nil) -> Data {
         var body: [String: Any] = ["operation": operation]
         if let record { body["record"] = record.uuidString }
         if let workspace { body["workspace"] = workspace.uuidString }
@@ -139,6 +141,7 @@ enum LibraryActions {
         if let newTab { body["newTab"] = newTab }
         if let enabled { body["enabled"] = enabled }
         if let folder { body["folder"] = folder.uuidString }
+        if let anchor { body["anchor"] = anchor.uuidString }
         return (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data()
     }
 
@@ -156,6 +159,17 @@ enum LibraryDrag {
     static let prefix = "flare.library.page:"
     static func token(_ id: UUID) -> String { prefix + id.uuidString }
     static func page(_ token: String) -> UUID? { token.hasPrefix(prefix) ? UUID(uuidString: String(token.dropFirst(prefix.count))) : nil }
+    /// A whole Space column, dragged by its header to reorder the Spaces.
+    static let spacePrefix = "flare.library.space:"
+    static func spaceToken(_ id: UUID) -> String { spacePrefix + id.uuidString }
+    static func space(_ token: String) -> UUID? { token.hasPrefix(spacePrefix) ? UUID(uuidString: String(token.dropFirst(spacePrefix.count))) : nil }
+    /// Where `moving` goes when dropped on `target`'s column: it takes that column's place, so dragging right lands after
+    /// it and dragging left lands before it. Returns the Space to go before (nil for last), or nil for no move.
+    static func reorder(_ moving: UUID, onto target: UUID, order: [UUID]) -> (before: UUID?, valid: Bool) {
+        guard moving != target, let from = order.firstIndex(of: moving), let to = order.firstIndex(of: target) else { return (nil, false) }
+        if from > to { return (target, true) }
+        return (to + 1 < order.count ? order[to + 1] : nil, true)
+    }
 }
 
 /// A column's tint: the Space theme's colour points as a gradient over an opaque ground (neutral grey wash for a plain Space).
@@ -212,6 +226,8 @@ struct LibraryBoardActions {
     func newSpace() { perform(LibraryActions.data("beginNewSpace"), true) }
     /// Expands or collapses a pinned folder, as the sidebar does; the Library stays open and redraws from the new tree.
     func toggleFolder(_ id: UUID) { perform(LibraryActions.data("toggleFolder", folder: id), false) }
+    /// Moves a Space before `before` (last when nil); every window and the board show the new order.
+    func reorder(_ space: UUID, before: UUID?) { perform(LibraryActions.data("moveWorkspace", workspace: space, anchor: before), false) }
 }
 
 private enum LibraryMetrics {
@@ -331,7 +347,20 @@ private struct LibrarySpaceColumn: View {
         .animation(reduced ? nil : .spring(response: 0.42, dampingFraction: 0.86).delay(Double(min(index, 6)) * 0.045), value: appeared.on)
         .animation(LibraryMotion.hover(reduced), value: targeted.on)
         .onAppear { appeared.on = true }
+        // Drag a column (anywhere but its rows) onto another to reorder the Spaces.
+        .draggable(LibraryDrag.spaceToken(column.id)) {
+            HStack(spacing: 8) {
+                LibrarySpaceMark(column: column)
+                Text(column.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            }.padding(.horizontal, 12).frame(height: 32).background(Capsule().fill(.regularMaterial))
+        }
         .dropDestination(for: String.self) { tokens, _ in
+            if let space = tokens.compactMap(LibraryDrag.space).first {
+                let move = LibraryDrag.reorder(space, onto: column.id, order: spaces.map(\.id))
+                guard move.valid else { return false }
+                actions.reorder(space, before: move.before)
+                return true
+            }
             guard let id = tokens.compactMap(LibraryDrag.page).first else { return false }
             // A page already in this column does not move, so it does not land.
             let moved = !(column.pinned + column.today).contains { $0.id == id }
@@ -359,6 +388,14 @@ private struct LibrarySpaceColumn: View {
     }
 }
 
+/// The column's emoji, glyph or letter.
+private struct LibrarySpaceMark: View {
+    let column: LibraryColumn
+    var body: some View {
+        ChromiumSpaceDotMark(badge: column.badge, glyph: column.glyph, emoji: column.emoji).frame(width: 20)
+    }
+}
+
 private struct LibrarySpaceHeader: View {
     let column: LibraryColumn
     let actions: LibraryBoardActions
@@ -366,7 +403,7 @@ private struct LibrarySpaceHeader: View {
         HStack(spacing: 8) {
             Button { actions.open(column.id) } label: {
                 HStack(spacing: 8) {
-                    WorkspaceMark(badge: column.badge, glyph: column.glyph, size: 15).frame(width: 20)
+                    LibrarySpaceMark(column: column)
                     Text(column.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).modifier(PanelFocusRing(radius: 8)).accessibilityLabel("Open \(column.name)")

@@ -44,6 +44,11 @@ enum BrowserImporter {
                 do {
                     let data = try BookmarkFile.read(structure)
                     switch source {
+                    case .arc:
+                        switch ArcSidebar.parse(data) {
+                        case .success(let parsed): spaces = parsed.filter { $0.pageCount > 0 }
+                        case .failure(let reason): problems.append(reason.description)
+                        }
                     case .safari:
                         switch SafariBookmarks.parse(data) {
                         case .success(let nodes): if !nodes.isEmpty { spaces = [ImportedSpace(name: "Safari Bookmarks", pinned: nodes)] }
@@ -59,9 +64,9 @@ enum BrowserImporter {
                     problems.append(permissionHint(source, error))
                 }
             }
-        } else if source == .safari, BrowserImportProfiles.folderUnreadable(profile.directory) {
+        } else if BrowserImportProfiles.folderUnreadable(profile.directory) {
             // macOS hides these files from apps without Full Disk Access; say so instead of showing an empty browser.
-            problems.append("macOS didn’t let Flare see Safari’s bookmarks or history. \(accessHint)")
+            problems.append("macOS didn’t let Flare see \(source.displayName)’s bookmarks or history. \(accessHint)")
         }
         var history: [ImportedVisit] = []
         if includeHistory, let file = files.history, FileManager.default.fileExists(atPath: file.path) {
@@ -112,12 +117,13 @@ enum BrowserImporter {
             for profile in profiles {
                 let preview = preview(profile, includeHistory: false)
                 row.bookmarks += preview.spaces.reduce(0) { $0 + $1.pageCount }
-                if row.note == nil, preview.spaces.isEmpty, let problem = preview.problems.first, problem.contains(accessHint) { row.note = "Needs Full Disk Access" }
+                if row.note == nil, preview.spaces.isEmpty, let problem = preview.problems.first, problem.contains(accessHint) { row.note = accessNote }
             }
             return row
         }
     }
 
+    static let accessNote = "Needs Full Disk Access"
     static let accessHint = "Allow Flare in System Settings ▸ Privacy & Security ▸ Full Disk Access, then try again."
 
     static func isPermissionError(_ error: Error) -> Bool {

@@ -60,6 +60,13 @@ func runLibraryTests(root: URL) {
 
     // Drag tokens.
     check(LibraryDrag.page(LibraryDrag.token(pinA.id)) == pinA.id, "a page token round-trips")
+    let order = [UUID(), UUID(), UUID(), UUID()]
+    check(LibraryDrag.space(LibraryDrag.spaceToken(order[0])) == order[0] && LibraryDrag.space(LibraryDrag.token(order[0])) == nil
+          && LibraryDrag.page(LibraryDrag.spaceToken(order[0])) == nil, "Space and page tokens never mix")
+    check(LibraryDrag.reorder(order[0], onto: order[2], order: order) == (order[3], true), "dragging a Space right lands after the target")
+    check(LibraryDrag.reorder(order[0], onto: order[3], order: order) == (nil, true), "dragging onto the last Space moves it last")
+    check(LibraryDrag.reorder(order[3], onto: order[1], order: order) == (order[1], true), "dragging left lands before the target")
+    check(!LibraryDrag.reorder(order[1], onto: order[1], order: order).valid, "a Space dropped on itself stays")
     check(LibraryDrag.page(pinA.id.uuidString) == nil && LibraryDrag.page("flare.library.page:nope") == nil && LibraryDrag.page("") == nil, "foreign strings are not pages")
 
     // Tint: gradient stops, strength and contrast from the blended column's luminance.

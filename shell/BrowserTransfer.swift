@@ -143,6 +143,11 @@ enum ChromiumImportCopy {
     static let subtitle = "Bookmarks or sidebar items become new Spaces, added after the ones you have. Passwords, cookies and extensions stay behind."
     static let history = "History import is not available in this preview yet."
 
+    /// System Settings › Privacy & Security › Full Disk Access.
+    @MainActor static func openFullDiskAccess() {
+        if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
+    }
+
     /// Why Import is unavailable, in the order a person can fix it; nil when it is available or still reading.
     static func importBlocker(hasPreview: Bool, loading: Bool, reported: Bool, includeSpaces: Bool, spacesEmpty: Bool) -> String? {
         if loading { return nil }
@@ -231,6 +236,11 @@ private struct ChromiumImportContent: View {
                     if index > 0 { PanelGroupDivider() }
                     PanelItemRow(title:row.source.displayName,subtitle:row.detail,symbol:"globe") {
                         HStack(spacing:8) {
+                            if row.note == BrowserImporter.accessNote {
+                                Button("Open Settings…") { ChromiumImportCopy.openFullDiskAccess() }
+                                    .buttonStyle(PanelActionStyle(kind:.secondary))
+                                    .accessibilityLabel("Open Full Disk Access settings for \(row.source.displayName)")
+                            }
                             if model.source == row.source {
                                 Image(systemName:"checkmark.circle.fill").foregroundStyle(PanelColor.success).accessibilityHidden(true)
                             }
@@ -270,9 +280,7 @@ private struct ChromiumImportContent: View {
             ChromiumImportNotice(text:ChromiumImportCopy.history,warning:false)
             ForEach(preview.problems,id:\.self) { ChromiumImportNotice(text:$0,warning:true) }
             if preview.problems.contains(where:{ $0.contains(BrowserImporter.accessHint) }) {
-                Button("Open Privacy Settings…") {
-                    if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
-                }.buttonStyle(PanelActionStyle(kind:.secondary))
+                Button("Open Privacy Settings…") { ChromiumImportCopy.openFullDiskAccess() }.buttonStyle(PanelActionStyle(kind:.secondary))
             }
         }
     }

@@ -29,7 +29,8 @@ struct WorkspaceSwipePager<Page: View>: View {
             ZStack(alignment: .topLeading) {
                 if let current = spaces.firstIndex(of: selection) {
                     let dragging = model.isHorizontal
-                    let motion: Animation? = dragging ? nil : FlareMotion.chrome(systemReduced || reduceMotion)
+                    // Released pages finish with a short, well-damped spring from where the finger left them.
+                    let motion: Animation? = dragging || systemReduced || reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.9)
                     let nearby: [Int] = Array(max(0, current - 1)...min(spaces.count - 1, current + 1))
                     ForEach(nearby.map { SwipePage(index: $0, id: spaces[$0]) }) { page in
                         let index = page.index

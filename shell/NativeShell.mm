@@ -2506,6 +2506,13 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
     [self layout:@"moveWorkspace" fields:@{@"id":action[@"workspace"],@"before":action[@"anchor"] ?: NSNull.null}];
     ScheduleWorkspaceRefresh(); [self refresh]; return;
   }
+  // A Space's emoji: it replaces any glyph (the glyph would otherwise win); an empty name clears both.
+  if ([operation isEqual:@"setWorkspaceIcon"]) {
+    NSString* emoji = [action[@"name"] isKindOfClass:NSString.class] ? action[@"name"] : @"";
+    [self layout:@"setWorkspaceGlyph" fields:@{@"id":action[@"workspace"],@"glyph":NSNull.null}];
+    [self layout:@"setWorkspaceIcon" fields:@{@"id":action[@"workspace"],@"icon":emoji.length ? emoji : NSNull.null}];
+    ScheduleWorkspaceRefresh(); [self refresh]; return;
+  }
   if ([operation isEqual:@"setWorkspaceGlyph"]) {
     [self layout:@"setWorkspaceGlyph" fields:@{@"id":action[@"workspace"],@"glyph":action[@"glyph"] ?: NSNull.null}];
     ScheduleWorkspaceRefresh(); [self refresh]; return;
