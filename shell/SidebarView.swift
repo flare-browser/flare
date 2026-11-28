@@ -1888,12 +1888,18 @@ private struct ChromiumSidebarRowContent: View, Equatable {
                 .help(page.muted == true ? "Unmute Tab" : "Mute Tab")
                 .accessibilityLabel(page.muted == true ? "Unmute \(page.title)" : "Mute \(page.title)")
             }
-            CloseTabButton(visible:hover.on,emphasized:selected,help:"Close Tab",reduced:reduced) { close() }
+            // Built only while the row is hovered: hidden, it was a whole button (hover tracker, tooltip) on every row, at zero width.
+            if hover.on { CloseTabButton(visible:true,emphasized:selected,help:"Close Tab",reduced:reduced) { close() }.transition(.opacity) }
         }
         .padding(.leading,10).padding(.trailing,5).frame(height:SidebarMetrics.rowHeight)
         .background(SidebarSurface(selected:selected || chosen,hovered:hover.on && isEnabled))
-        .overlay(RoundedRectangle(cornerRadius:SidebarMetrics.rowRadius,style:.continuous)
-            .strokeBorder(Color.primary.opacity(chosen ? SidebarPalette(scheme:scheme).outline : 0),lineWidth:1).allowsHitTesting(false))
+        .overlay {
+            // Only the chosen row draws its outline; a zero-opacity stroke was a layer on every row.
+            if chosen {
+                RoundedRectangle(cornerRadius:SidebarMetrics.rowRadius,style:.continuous)
+                    .strokeBorder(Color.primary.opacity(SidebarPalette(scheme:scheme).outline),lineWidth:1).allowsHitTesting(false)
+            }
+        }
         .opacity(isEnabled ? 1 : ChromiumUnavailableRow.opacity)
         .onHover { hover.on = $0 }
         .sidebarAnimation(FlareMotion.hover,reduced:reduced,value:hover.on)

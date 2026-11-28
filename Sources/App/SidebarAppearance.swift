@@ -156,11 +156,9 @@ struct SidebarSurface: View {
     var body: some View {
         let palette = SidebarPalette(scheme: scheme)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        ZStack {
-            shape.fill(Color.primary.opacity(hovered && !selected ? palette.hover : 0))
-            shape.fill(Color.primary.opacity(selected ? palette.selected : 0))
-        }
-        .allowsHitTesting(false)
+        // One fill: selected wins over hovered. Two stacked fills drew a transparent layer on every row.
+        shape.fill(Color.primary.opacity(selected ? palette.selected : hovered ? palette.hover : 0))
+            .allowsHitTesting(false)
     }
 }
 
