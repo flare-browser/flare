@@ -397,7 +397,9 @@ final class ChromiumTopStripHost: PanelHostingView<ChromiumTopStripRoot> {
         return strip.activeFrame(size: bounds.size)?.contains(spot) == true || strip.developerFrame(size: bounds.size)?.contains(spot) == true
     }
     func apply(sidebar: Double, fullScreen: Bool, covered: Bool) {
-        flush()
+        // Called after every snapshot (NativeShell applyPageChrome): a held snapshot is published only when the window's
+        // state changes, which can change the mode and so what the strip draws.
+        if strip.sidebar != sidebar || strip.fullScreen != fullScreen || strip.covered != covered { flush() }
         if strip.sidebar != sidebar { strip.sidebar = sidebar }
         if strip.page.windowFrame != sidebar { strip.page.windowFrame = sidebar }
         if strip.fullScreen != fullScreen { strip.fullScreen = fullScreen }
@@ -411,11 +413,11 @@ final class ChromiumTopStripHost: PanelHostingView<ChromiumTopStripRoot> {
         if strip.top != top { strip.top = top }
     }
     /// The page's insets for the views host, refreshing the band first. nil while the sidebar shows.
-    func pageInsets() -> (top: CGFloat, side: CGFloat)? { flush(); refreshTop(); return strip.pageInsets }
+    /// No flush: insets come from the mode and layout, which a held snapshot shares with the published one.
+    func pageInsets() -> (top: CGFloat, side: CGFloat)? { refreshTop(); return strip.pageInsets }
     /// Where the standard buttons go: distance from the window's top to their centre line, and the first disc's left edge when
     /// the strip carries them (nil: the sidebar's placement, which CEF gave them). nil in full screen.
     func trafficLights(fullScreen: Bool) -> (center: CGFloat, originX: CGFloat?)? {
-        flush()
         guard let center = ChromiumTopStripRule.lightsCenter(mode: strip.mode, fullScreen: fullScreen) else { return nil }
         return (center, strip.mode == .collapsed ? ChromiumTopStripRule.lightsLeading : nil)
     }
@@ -507,7 +509,7 @@ public func flareTopStripDeveloperBar(_ view: UnsafeMutableRawPointer?) -> Doubl
     guard Thread.isMainThread, let view else { return 0 }
     return MainActor.assumeIsolated {
         let host = Unmanaged<ChromiumTopStripHost>.fromOpaque(view).takeUnretainedValue()
-        host.flush()
+        // No flush: the bar follows the selected page's address and the layout, which the strip view keeps current.
         return host.strip.developerFrame(size: host.bounds.size) == nil ? 0 : Double(DeveloperModeBarRule.height)
     }
 }

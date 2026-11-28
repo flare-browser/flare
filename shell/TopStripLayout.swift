@@ -21,16 +21,32 @@ enum ChromiumTopStripMode: String, Equatable { case hidden, reveal, docked, coll
 }
 
 enum ChromiumTopStripRule {
-    /// The part of a snapshot the strip draws while hidden, and needs to decide whether to show: the layout (mode, theme,
-    /// Developer Mode setting) and the selected page's address (the Developer Mode bar's host). Other pages' rows, titles,
-    /// loading states and identifiers don't show in it; two snapshots with the same view look the same in a hidden strip.
-    static func stripView(of snapshot: ChromiumSidebarSnapshot) -> ChromiumSidebarSnapshot {
-        var view = snapshot
+    /// What a hidden strip draws, and needs to decide whether to show: its mode's inputs, the theme, and the Developer Mode
+    /// bar (shown only for a local development host). A new tab, another page's title or loading state, or a different
+    /// ordinary site leave it unchanged, so the strip isn't re-run for them (ChromiumTopStripHost.receive).
+    struct HiddenView: Equatable {
+        var toolbarVisible = true
+        var splitActive = false
+        var autoHide: Bool?
+        var theme: WorkspaceTheme?
+        var workspace: UUID?
+        var developerModeBar: Bool?
+        var developerHost: String?
+        var isPrivate = false
+        var isBlank: Bool?
+        var emptyWindow: Bool?
+        var problem: String?
+    }
+    static func stripView(of snapshot: ChromiumSidebarSnapshot) -> HiddenView {
+        let layout = snapshot.workspaceLayout
+        let selected = layout?.workspace.selectedID
         let url = snapshot.pages.first { $0.id == snapshot.selected }?.url
-        view.pages = [.init(id: 0, title: "", displayHost: "", url: url, loading: false, canSave: false)]
-        view.selected = 0
-        view.media = nil
-        return view
+        return HiddenView(toolbarVisible: layout?.toolbarVisible ?? true,
+                          splitActive: selected.map { id in layout?.splitGroups.contains { $0.count >= 2 && $0.contains(id) } ?? false } ?? false,
+                          autoHide: layout?.fullScreenStripAutoHides, theme: layout?.effectiveTheme, workspace: layout?.workspace.id,
+                          developerModeBar: layout?.developerModeBar,
+                          developerHost: DeveloperModeBarRule.host(url: url, enabled: true, dismissed: []),
+                          isPrivate: snapshot.isPrivate, isBlank: snapshot.isBlank, emptyWindow: snapshot.emptyWindow, problem: snapshot.problem)
     }
     static var height: CGFloat { ChromiumWindowMetrics.barHeight }
     /// The pointer within this distance of the window's top edge (or above it, in the menu bar band) reveals the strip.
