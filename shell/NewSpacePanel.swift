@@ -294,6 +294,7 @@ final class ChromiumNewSpaceDraft: ObservableObject {
         let next = ThemePickerDraft(theme: theme, inherited: nil, monochromeActive: false,
                                     save: { [weak self] theme in if let theme { self?.setCustom(theme, live: false) }; return true })
         next.onChange = { [weak self] theme in self?.setCustom(theme, live: true) }
+        next.onSettle = { [weak self] theme in self?.setCustom(theme, live: false) }  // a throttled last value must not be lost
         picker = next
     }
 

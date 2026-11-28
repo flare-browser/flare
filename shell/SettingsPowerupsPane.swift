@@ -314,7 +314,8 @@ private struct ChromiumLocalModelFields: View {
     private var providerBinding: Binding<AssistantProvider> {
         Binding(get: { provider }, set: { choose($0) })
     }
-    private var keyAccount: String? { AssistantTarget.parse(model.values.assistantEndpoint).successValue?.keyAccount }
+    // While Custom is picked with no endpoint stored yet, the stored provider's account must not receive the custom key.
+    private var keyAccount: String? { pickedCustom.value ? nil : AssistantTarget.parse(model.values.assistantEndpoint).successValue?.keyAccount }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -415,7 +416,9 @@ private struct ChromiumLocalModelFields: View {
 
     private func setEndpoint() {
         guard case .success(let value) = ChromiumAssistantRules.endpoint(endpoint.text) else { return }
+        model.error = nil
         model.update { $0.assistantEndpoint = value }
+        if model.error != nil { return }  // keep what the user typed
         endpoint.text = model.values.assistantEndpoint
         pickedCustom.value = false
         keySaved.value = keyAccount.flatMap(Keychain.read) != nil

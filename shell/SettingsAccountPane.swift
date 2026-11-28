@@ -252,7 +252,9 @@ struct ChromiumAccountPane: View {
 
     private func commitName() {
         let name = ChromiumAccountRules.committedName(draft.text)
+        model.error = nil
         model.update { $0.displayName = name }
+        if model.error != nil { return }  // keep what the user typed
         draft.text = model.values.displayName
     }
 }

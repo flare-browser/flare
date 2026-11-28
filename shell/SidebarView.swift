@@ -1904,7 +1904,9 @@ private struct ChromiumSidebarRowContent: View, Equatable {
         .onHover { hover.on = $0 }
         .sidebarAnimation(FlareMotion.hover,reduced:reduced,value:hover.on)
         .sidebarAnimation(FlareMotion.selection,reduced:reduced,value:selected)
-        .modifier(ChromiumRowTooltip(text:isEnabled ? page.title : ChromiumUnavailableRow.help(title:page.title),active:hover.ever))
+        // Active while renaming too: the tooltip's first appearance rebuilds the row, which must happen with the rename field,
+        // not on a later first hover that would tear the field down and cancel the rename.
+        .modifier(ChromiumRowTooltip(text:isEnabled ? page.title : ChromiumUnavailableRow.help(title:page.title),active:hover.ever || renaming))
         .accessibilityLabel(page.title.isEmpty ? "New Tab" : page.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue([role, inSplit ? "In split view" : nil, page.unloaded == true ? "Unloaded" : nil, isEnabled ? nil : ChromiumUnavailableRow.value].compactMap { $0 }.joined(separator: ", "))

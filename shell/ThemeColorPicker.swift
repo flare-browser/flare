@@ -155,6 +155,10 @@ final class ThemePickerDraft: ObservableObject {
     /// draft live somewhere else. It never stores anything; `save` is still the only commit.
     var onChange: ((WorkspaceTheme) -> Void)?
     private var saved: WorkspaceTheme
+    private var dragOrigin: (x: Double, y: Double) = (0.5, 0.5)
+    private var dragMoved = false
+    /// Called by every `commit`, even when nothing changed, so a parent that throttles `onChange` can take the final theme.
+    var onSettle: ((WorkspaceTheme) -> Void)?
     private let save: (WorkspaceTheme?) -> Bool
 
     /// `theme` is the Space's own theme, nil when it uses the app default; `inherited` is what the app default looks like.
@@ -199,7 +203,7 @@ final class ThemePickerDraft: ObservableObject {
     /// Stores the Space when the theme changed. A refusal keeps the draft and shows why.
     @discardableResult
     func commit() -> Bool {
-        guard theme != saved else { return true }
+        guard theme != saved else { onSettle?(theme); return true }
         saveCount += 1
         if save(theme) {
             saved = theme
@@ -253,7 +257,7 @@ final class ThemePickerDraft: ObservableObject {
     func setNoise(_ value: Double, commitNow: Bool = false) {
         let clamped = min(1, max(0, value))
         preview { theme in
-            if clamped < 0.02 { theme.pattern = .none } else { theme.pattern = .grain; theme.textureStrength = clamped }
+            if clamped < 0.02 { if theme.pattern == .grain { theme.pattern = .none } } else { theme.pattern = .grain; theme.textureStrength = clamped }
         }
         if commitNow { commit() }
     }
@@ -266,11 +270,16 @@ final class ThemePickerDraft: ObservableObject {
     func dragField(start: CGPoint, location: CGPoint, side: CGFloat) {
         if grab == nil {
             let id = ThemePickerMath.nearestHandle(to: start, in: theme.points, side: side) ?? selected
-            grab = Grab(id: id, x: 0.5, y: 0.5)
+            let origin = theme.point(id).map { ThemeColorField.position(of: $0.hex) } ?? (x: 0.5, y: 0.5)
+            dragOrigin = origin; dragMoved = false
+            grab = Grab(id: id, x: origin.x, y: origin.y)
+            selected = id
         }
-        guard let current = grab else { return }
-        let unit = ThemePickerMath.fieldUnit(location, side: side)
-        let clamped = ThemePickerMath.clampToDisc(x: unit.x, y: unit.y)
+        guard let current = grab, side > 0 else { return }
+        // A plain click only selects; the colour changes once the pointer really moves, as an offset from where the handle was.
+        if !dragMoved { guard hypot(location.x - start.x, location.y - start.y) >= 3 else { return }; dragMoved = true }
+        let clamped = ThemePickerMath.clampToDisc(x: dragOrigin.x + Double(location.x - start.x) / Double(side),
+                                                  y: dragOrigin.y + Double(location.y - start.y) / Double(side))
         grab = Grab(id: current.id, x: clamped.x, y: clamped.y)
         selected = current.id
         let hex = ThemeColorField.hex(atX: clamped.x, y: clamped.y)

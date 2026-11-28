@@ -95,6 +95,7 @@ final class ChromiumProfileSettingsModel: ObservableObject {
         confirmingDelete = nil
         guard let editing else { return }
         problem = editing.delete(id)
+        if draft?.id == id { draft = nil }
         reload()
     }
 

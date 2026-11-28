@@ -107,6 +107,8 @@ final class ChromiumWorkspaceThemeWindow: NSObject, NSWindowDelegate {
     /// What the Space holds after the last accepted save (nil: the app default); the picker restarts from it.
     private var lastCommitted: WorkspaceTheme?
     private var showsPicker = true
+    /// "Use app default" as it was when the designer opened, restored when the designer is cancelled.
+    private var inheritBeforeDesigner: Bool?
     private var observer: NSObjectProtocol?
     private var localMonitor: Any?
     private var globalMonitor: Any?
@@ -185,6 +187,7 @@ final class ChromiumWorkspaceThemeWindow: NSObject, NSWindowDelegate {
             draft.edit { $0 = picker.theme }
             draft.select(picker.theme.points[0].id)
         }
+        inheritBeforeDesigner = draft.inherit
         if lastCommitted != nil { draft.inherit = false }
         showsPicker = false
         let host = ChromiumFirstMouseHostingView(rootView: ChromiumThemeEditor(workspace: workspace, draft: draft, monochromeActive: monochromeActive,
@@ -201,6 +204,7 @@ final class ChromiumWorkspaceThemeWindow: NSObject, NSWindowDelegate {
     private func returnToPicker() {
         guard !isClosed else { return }
         draft.error = nil
+        if let before = inheritBeforeDesigner { draft.inherit = before; inheritBeforeDesigner = nil }
         // Leaving the designer without saving: the window goes back to what the Space has stored.
         live?.flush(lastCommitted)
         showPicker()
