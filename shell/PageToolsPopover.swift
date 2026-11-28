@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// Page Tools popover: replaces the long flat menu behind the slider button. Four square actions, the
+// Page Tools popover: replaces the long flat menu behind the slider button. A row of square actions, the
 // extension grid, the site's permission rows, a connection chip and a "..." overflow that keeps every other old action. It opens in
 // `ChromiumAnchoredPanel` (a child panel drawn in the Space's theme), not SwiftUI's `.popover`.
 // What each part lists is decided by the pure types at the top (tested without a window). No @State; macOS 13.

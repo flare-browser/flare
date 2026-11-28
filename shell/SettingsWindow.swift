@@ -72,7 +72,7 @@ enum ChromiumSettingsPane: String, CaseIterable {
     /// A tab's tooltip: its title, one space, then its shortcut.
     static func tooltip(_ pane: ChromiumSettingsPane) -> String { "\(pane.title) ⌘\(pane.shortcutKey)" }
 
-    /// Command-1 ... Command-8 choose the panes in toolbar order.
+    /// Command-1 ... Command-6 choose the panes in toolbar order.
     var shortcutKey: String { String((Self.allCases.firstIndex(of: self) ?? 0) + 1) }
 
     /// The pane for a shortcut digit; nil for anything but "1" through "8".
@@ -276,7 +276,7 @@ private struct ChromiumSettingsRootView: View {
         .background(shortcuts)
     }
 
-    /// Command-1 ... Command-8, active while the Settings window is key.
+    /// Command-1 ... Command-6, active while the Settings window is key.
     private var shortcuts: some View {
         ZStack {
             ForEach(ChromiumSettingsPane.allCases, id: \.self) { pane in
