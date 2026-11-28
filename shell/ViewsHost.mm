@@ -43,10 +43,12 @@ constexpr int kPageBarHeight = 32;
 // With the sidebar hidden the strip (TopStripView.swift) draws the Space's chrome and tells us how much of the window it keeps:
 // `chromeTop` over the page and `chromeSide` on its left, right and bottom (FlareViewsHostSetHiddenSidebarChrome). Without it the
 // page ran edge to edge to the window's top, under the traffic lights.
-struct HiddenChrome { int top = 0; int side = 0; };
+// `developer`: the Developer Mode bar's height while it shows across the page's top (FlareViewsHostSetDeveloperBar); the page
+// starts below it. It was drawn over the page and hid its first 26 points.
+struct HiddenChrome { int top = 0; int side = 0; int developer = 0; };
 CefInsets PageInsets(bool sidebarShown, bool barShown, bool immersive, HiddenChrome chrome) {
-  if (immersive || !sidebarShown) return CefInsets(chrome.top, chrome.side, chrome.side, chrome.side);
-  return CefInsets(kCardInset + (barShown ? kPageBarHeight : 0), 0, kCardInset, kCardInset);
+  if (immersive || !sidebarShown) return CefInsets(chrome.top + chrome.developer, chrome.side, chrome.side, chrome.side);
+  return CefInsets(kCardInset + (barShown ? kPageBarHeight : 0) + chrome.developer, 0, kCardInset, kCardInset);
 }
 
 struct HostedWindow {
@@ -224,7 +226,21 @@ void FlareViewsHostSetHiddenSidebarChrome(NSWindow* window, int top, int side) {
   auto& entry = found->second;
   top = top < 0 ? 0 : top; side = side < 0 ? 0 : side;
   if (entry.chrome.top == top && entry.chrome.side == side) return;
-  entry.chrome = {top, side};
+  entry.chrome.top = top; entry.chrome.side = side;
+  LayOutCard(entry.card, entry.page, entry.sidebarShown, entry.barShown, entry.immersive, entry.chrome);
+  entry.card->InvalidateLayout();
+  entry.page->InvalidateLayout();
+  entry.window->InvalidateLayout();
+  entry.window->Layout();
+}
+
+void FlareViewsHostSetDeveloperBar(NSWindow* window, int height) {
+  auto found = hosted.find((__bridge void*)window);
+  if (found == hosted.end()) return;
+  auto& entry = found->second;
+  height = height < 0 ? 0 : height;
+  if (entry.chrome.developer == height) return;
+  entry.chrome.developer = height;
   LayOutCard(entry.card, entry.page, entry.sidebarShown, entry.barShown, entry.immersive, entry.chrome);
   entry.card->InvalidateLayout();
   entry.page->InvalidateLayout();

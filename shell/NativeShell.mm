@@ -327,6 +327,7 @@ static const NSTimeInterval kSidebarSlideFrame = 1.0 / 60.0;
   double top = 0, side = 0;
   if (!FlareTopStripPageInsets((__bridge void*)_stripView, &top, &side)) top = side = 0;
   FlareViewsHostSetHiddenSidebarChrome(_host, (int)ceil(top), (int)ceil(side));
+  FlareViewsHostSetDeveloperBar(_host, (int)ceil(FlareTopStripDeveloperBar((__bridge void*)_stripView)));
 }
 - (void)syncStrip {
   if (!_embedded || !_stripView || !_host) return;
@@ -3153,6 +3154,10 @@ void ObserveNativeTransfers() {
   active = true;
   observations = [NSMutableArray array];
   owners = [NSMapTable strongToWeakObjectsMapTable];
+  // Closing the Developer Mode bar: the page takes back the space it reserved (applyPageChrome reads the bar from the strip).
+  [observations addObject:[NSNotificationCenter.defaultCenter addObserverForName:@"FlareDeveloperBarChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+    for (FlareNativeShell* shell in shells.allValues) [shell.container syncStrip];
+  }]];
   [observations addObject:[NSNotificationCenter.defaultCenter addObserverForName:@"FlareChromiumLayoutDidChange" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* change) {
     // A page's new title or address (every navigation) changes no theme, Space or split.
     const bool metadata = [change.userInfo[@"metadata"] boolValue];

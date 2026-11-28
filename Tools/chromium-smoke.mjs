@@ -1035,7 +1035,8 @@ try {
     report = await fullScreenReport();
     check(!report.immersive && report.pageSize[0]<report.windowSize[0],'full screen with the sidebar showing keeps Flare\'s frame around the page');
     await nativeCommand(app,'toggle');
-    check(await until(async()=>{const r=await fullScreenReport();return r.immersive===true && Math.abs(r.pageSize[0]-r.windowSize[0])<=1 && r.pageSize[1]<=r.windowSize[1] && r.windowSize[1]-r.pageSize[1]<=40;},'immersive page'),'full screen with the sidebar hidden gives the page the whole width, below the docked top strip');
+    // The fixture is a local host, so the Developer Mode bar (26 points) sits across the top and the page starts below it.
+    check(await until(async()=>{const r=await fullScreenReport();return r.immersive===true && Math.abs(r.pageSize[0]-r.windowSize[0])<=1 && r.pageSize[1]<=r.windowSize[1] && r.windowSize[1]-r.pageSize[1]<=40+26;},'immersive page'),'full screen with the sidebar hidden gives the page the whole width, below the docked top strip');
     await nativeCommand(app,'toggle');
     check(await until(async()=>{const r=await fullScreenReport();return r.immersive===false && r.pageSize[0]<r.windowSize[0];},'frame back'),'showing the sidebar in full screen brings Flare\'s frame back');
     await nativeCommand(app,'fullscreen');

@@ -27,6 +27,8 @@ void FlareViewsHostSetImmersive(NSWindow* window, bool immersive);
 // While the sidebar is hidden: the band the strip keeps above the page and the inset on its left, right and bottom (0, 0: the
 // page fills the window). Ignored while the sidebar shows.
 void FlareViewsHostSetHiddenSidebarChrome(NSWindow* window, int top, int side);
+// The Developer Mode bar's height while it shows across the top of the page (0 hidden): the page starts below it.
+void FlareViewsHostSetDeveloperBar(NSWindow* window, int height);
 // The page's size in points, for runtime checks. False when the window is not a Views window.
 bool FlareViewsHostPageSize(NSWindow* window, double* width, double* height);
 #endif

@@ -107,7 +107,12 @@ extension ChromiumTopStripModel {
         guard let bytes = try? JSONEncoder().encode(action.request), let text = String(data: bytes, encoding: .utf8) else { return }
         text.withCString { page.action($0, Unmanaged.passUnretained(page.context).toOpaque()) }
     }
-    func dismissDeveloperBar() { if let host = developerHost { dismissedHosts.insert(host) } }
+    /// The page moves back up at once: the shell lays it out again on this notification (NativeShell.mm).
+    func dismissDeveloperBar() {
+        guard let host = developerHost else { return }
+        dismissedHosts.insert(host)
+        NotificationCenter.default.post(name: Notification.Name("FlareDeveloperBarChanged"), object: nil)
+    }
 }
 
 struct ChromiumDeveloperModeBar: View {

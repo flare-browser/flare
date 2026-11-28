@@ -501,6 +501,17 @@ public func flareTopStripPageInsets(_ view: UnsafeMutableRawPointer?, _ top: Uns
     }
 }
 
+/// The Developer Mode bar's height while it shows over the top of the page (the page is laid out below it), else 0.
+@_cdecl("FlareTopStripDeveloperBar")
+public func flareTopStripDeveloperBar(_ view: UnsafeMutableRawPointer?) -> Double {
+    guard Thread.isMainThread, let view else { return 0 }
+    return MainActor.assumeIsolated {
+        let host = Unmanaged<ChromiumTopStripHost>.fromOpaque(view).takeUnretainedValue()
+        host.flush()
+        return host.strip.developerFrame(size: host.bounds.size) == nil ? 0 : Double(DeveloperModeBarRule.height)
+    }
+}
+
 /// Where the standard window buttons belong: `center` from the window's top, `originX` of the first (<0: keep the sidebar's
 /// placement), `pitch` between them. False in full screen.
 @_cdecl("FlareTopStripTrafficLights")

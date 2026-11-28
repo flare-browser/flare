@@ -82,6 +82,10 @@ func runEmptyWindowTests() {
     let peek = ewSource("shell/Peek.mm")
     check(peek.contains("kPeekBlur = 1.0;") && peek.contains("kPeekDim = 0.34;") && peek.contains("kPeekShadowRadius = 36;"),
           "peek: the page behind is clearly blurred and shaded, and the card lifts off it with a deep soft shadow")
+    let views = ewSource("shell/ViewsHost.mm")
+    check(views.contains("kCardInset + (barShown ? kPageBarHeight : 0) + chrome.developer") && views.contains("CefInsets(chrome.top + chrome.developer,")
+          && ewSource("shell/NativeShell.mm").contains("FlareViewsHostSetDeveloperBar(_host, (int)ceil(FlareTopStripDeveloperBar("),
+          "Developer Mode bar: the page starts below the bar instead of under it, with the sidebar shown or hidden")
     let thin = ewSource("engine/cef-patches/0024-flare-thin-split.patch")
     check(ewSource("engine/cef-patches/series.json").contains("0024-flare-thin-split.patch")
           && thin.contains("+-  static constexpr int kHandleResizeAxisPadding = 6;") && thin.contains("++  static constexpr int kHandleResizeAxisPadding = 0;")

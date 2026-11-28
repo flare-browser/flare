@@ -16,6 +16,8 @@ bool FlareTopStripSetWindow(void* view, double sidebar, bool fullScreen, bool co
 // While the sidebar is hidden, how much of the window the strip's chrome keeps from the page: the top band and the inset on
 // the other three sides, in points. False while the sidebar shows. Call after FlareTopStripSetWindow.
 bool FlareTopStripPageInsets(void* view, double* top, double* side);
+// The Developer Mode bar's height while it shows over the top of the page, else 0.
+double FlareTopStripDeveloperBar(void* view);
 // Where the standard window buttons belong (single source: TopStripLayout.swift): `center` from the window's top, `originX` of
 // the first button (<0: keep the sidebar's placement), `pitch` between buttons. False in full screen. Call after FlareTopStripSetWindow.
 bool FlareTopStripTrafficLights(void* view, bool fullScreen, double* center, double* originX, double* pitch);
