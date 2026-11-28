@@ -20,7 +20,7 @@ Those references do not imply endorsement or grant rights to external brands.
 
 ## Runtime content
 
-Websites, favicons, downloaded files, imported bookmarks, and user-created captures retain their own rights and terms.
+Websites, favicons, downloaded files, imported bookmarks, and imported media retain their own rights and terms.
 A Flare data export is user data, not part of Flare's source license.
 Optional local models and external integration services retain their own licenses and terms.
 Flare does not distribute a model in this source package.

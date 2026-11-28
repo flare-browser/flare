@@ -91,12 +91,6 @@ bool FlareNativeTranslationTest(CefRefPtr<CefBrowser> browser, const char* actio
 void FlareNativeSetTestPermissionAnswer(const char* answer);
 // Opens Site Settings for the page's web origin; false when the page has none.
 bool FlareNativeShowSiteSettings(CefRefPtr<CefBrowser> browser);
-// Page capture through DevTools. mode: "overlay" (select a region), "visible", "fullPage" or "portrait". False when the page
-// cannot be captured (none, blank or a private window's page is refused by the caller).
-bool FlareNativeCapture(CefRefPtr<CefBrowser> browser, const char* mode);
-// Runtime checks: kind "visible", "fullPage" or "region" (`region` is four doubles, page view points); destinations as in
-// the layout bridge; `path` an absolute file for "file".
-bool FlareNativeCaptureForTest(CefRefPtr<CefBrowser> browser, const char* kind, const double* region, const char* destinations, const char* path);
 // Device emulation for the page: a preset name ("phone", "largePhone", "tablet", "laptop") or "off". Emulation ends when the
 // page closes. FlareNativeEmulationName is empty when the page is not emulated.
 bool FlareNativeEmulateDevice(CefRefPtr<CefBrowser> browser, const char* name);
@@ -157,10 +151,10 @@ bool FlareNativeBoostsAvailable();
 // The main frame of a page could not load: Flare's failure toast in the page's window.
 void FlareNativeLoadFailed(CefRefPtr<CefBrowser> browser, const char* reason, const char* url);
 // Site Styles were saved, switched, imported, deleted or turned off globally: open pages restyle and re-register their JavaScript.
-// A Peek or live-capture page finished loading a frame: its site's Site Style CSS is applied to that frame and, on the main frame,
+// A Peek page finished loading a frame: its site's Site Style CSS is applied to that frame and, on the main frame,
 // the Site Style JavaScript is registered for the page and run now. Both come from the layout owner like any page's.
 void FlareNativeApplyBoostsToAuxiliaryPage(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame);
-// Registers the Site Style JavaScript for a page of Peek or a live capture as soon as the page exists, so it runs at the start of
+// Registers the Site Style JavaScript for a page of Peek as soon as the page exists, so it runs at the start of
 // the documents it loads. `done` (optional) runs on the main queue when the registration has finished.
 void FlareNativeRegisterBoostScripts(CefRefPtr<CefBrowser> browser, void (^done)());
 void FlareNativeBoostsChanged();

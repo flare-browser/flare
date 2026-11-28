@@ -107,7 +107,6 @@ extension BrowserAction {
             case .printPage: return "printer"
             case .savePDF: return "doc.richtext"
             case .saveArchive: return "square.and.arrow.down"
-            case .captureViewport, .captureLibrary: return "camera.viewfinder"
             case .renderedSource: return "chevron.left.forwardslash.chevron.right"
             }
         default: return nil
@@ -418,8 +417,6 @@ extension BrowserAction {
             case .printPage: return "printPage"
             case .savePDF: return "savePDF"
             case .saveArchive: return "saveArchive"
-            case .captureViewport: return "capturePage"
-            case .captureLibrary: return "captureLibrary"
             case .renderedSource: return "renderedSource"
             }
         default: return nil

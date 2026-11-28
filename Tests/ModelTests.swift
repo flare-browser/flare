@@ -660,6 +660,9 @@ private func actionAndPaletteTests() {
     let sources = PaletteSources(context: context(m, url: "https://docs.swift.org/swift-book/", blank: false), history: history, searchEngine: .google)
     func results(_ q: String) -> [PaletteResult] { Palette.results(for: q, sources: sources) }
 
+    check(!PageTool.allCases.contains { $0.title.localizedCaseInsensitiveContains("capture") }, "page capture is gone: no Capture page tool")
+    check(["capture", "screenshot"].allSatisfy { q in !results(q).contains { $0.kind == .command && $0.title.localizedCaseInsensitiveContains("capture") } }, "the palette offers no Capture command")
+
     let empty = results("")
     check(empty.first?.action == .newTab && empty.first?.kind == .command, "an empty query leads with New Tab so ⌘T ⏎ opens a tab")
     check(empty.contains { $0.kind == .tab } && empty.contains { $0.kind == .space && $0.action == .switchSpace(research) }, "an empty query also lists tabs and other workspaces")

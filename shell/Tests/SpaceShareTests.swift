@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 // Sharing: Account button widths, the Space switcher's disc rules, the `.flarespace` codec (versioned, capped,
-// hostile-input safe), the import card's facts, and the framed capture's geometry and pixels. Windowless.
+// hostile-input safe), and the import card's facts. Windowless.
 
 @MainActor
 func runSpaceShareTests() {
@@ -12,7 +12,6 @@ func runSpaceShareTests() {
     spaceShareHostileTests()
     spaceShareImportTests()
     spaceShareFormatTests()
-    captureFrameTests()
 }
 
 private func accountLayoutTests() {
@@ -167,35 +166,4 @@ private func spaceShareImportTests() {
     try? data.write(to: url)
     if case .success(let loaded) = SpaceShare.load(from: url) { check(loaded == shared, "a file loads as the same Space") } else { check(false, "load a file") }
     if case .failure = SpaceShare.load(from: url.deletingLastPathComponent()) { } else { check(false, "a directory is not a Space file") }
-}
-
-// MARK: Framed capture
-
-private func captureFrameTests() {
-    typealias F = CaptureFrame
-    let small = F.canvasSize(for: CGSize(width: 100, height: 80)), wide = F.canvasSize(for: CGSize(width: 1600, height: 900))
-    check(small == CGSize(width: 100 + 64, height: 80 + F.titleBarHeight + 64), "a small capture gets the minimum padding and a title bar (\(String(describing: small)))")
-    check(wide == CGSize(width: 1600 + 144, height: 900 + F.titleBarHeight + 144), "padding follows the shorter side (8%) (\(String(describing: wide)))")
-    check(F.canvasSize(for: .zero) == nil && F.canvasSize(for: CGSize(width: Double.nan, height: 10)) == nil && F.canvasSize(for: CGSize(width: F.maxSide + 1, height: 10)) == nil, "empty, non-finite and oversized sources are not framed")
-    check(F.padding(for: CGSize(width: 2000, height: 2000)) == 120 && F.padding(for: CGSize(width: 1, height: 1)) == 32, "padding stays in range")
-
-    let neutral = F.backdrop(for: nil), themed = F.backdrop(for: WorkspaceTheme(primary: "#FF0000", secondary: "#0000FF"))
-    check(neutral.colors.count == 2 && themed.colors.count == 2, "a backdrop has at least two colours")
-    check(themed.colors[0].redComponent > 0.9 && themed.colors[1].blueComponent > 0.9, "the backdrop uses the Space's colours")
-    let single = F.backdrop(for: WorkspaceTheme(points: [ThemeColorPoint(id: UUID(), x: 0.5, y: 0.5, hex: "#00FF00")]))
-    check(single.colors.count == 2, "a one-colour theme still makes a gradient")
-
-    let source = NSImage(size: NSSize(width: 200, height: 120), flipped: false) { rect in NSColor.red.setFill(); rect.fill(); return true }
-    guard let rep = F.bitmap(source, theme: WorkspaceTheme(primary: "#0000FF", secondary: "#0000FF")) else { return check(false, "a capture is framed") }
-    check(rep.pixelsWide == 264 && rep.pixelsHigh == Int(120 + F.titleBarHeight + 64), "the framed bitmap has the computed size")
-    func pixel(_ x: Int, _ y: Int) -> NSColor? { rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) }
-    check((pixel(2, 2)?.blueComponent ?? 0) > 0.8 && (pixel(2, 2)?.redComponent ?? 1) < 0.2, "the margin is the Space's background")
-    let centre = pixel(rep.pixelsWide / 2, Int(32 + F.titleBarHeight) + 60)
-    check((centre?.redComponent ?? 0) > 0.9 && (centre?.blueComponent ?? 1) < 0.2, "the capture sits unaltered inside the frame")
-
-    var png: Data?
-    if let source = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 30, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) { png = source.representation(using: .png, properties: [:]) }
-    let framed = png.flatMap { F.render(png: $0, theme: nil) }
-    check(framed.flatMap { NSBitmapImageRep(data: $0) }.map { $0.pixelsWide == 104 && $0.pixelsHigh == Int(30 + F.titleBarHeight + 64) } == true, "a PNG is framed to PNG bytes of the computed size")
-    check(F.render(png: Data("not a png".utf8), theme: nil) == nil, "a damaged picture is not framed")
 }

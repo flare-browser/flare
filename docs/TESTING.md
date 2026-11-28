@@ -36,7 +36,6 @@ A scratch copy of the app (`FLARE_DATA_DIR` isolated, pages on a loopback server
   An `onDrop` delegate on the row had stopped every drag from starting; rows now use `dropDestination`.
 - The interface accent follows the Space theme in the window and in Settings.
 - Settings ▸ Powerups: clicking a row toggles it; clicking its switch toggles once.
-- ⌘⇧2 capture: the selection follows the drag and the card shows exactly the selected area (single pane, unscaled window).
 - Full screen, and immersive full screen with the sidebar hidden; the corner button appears on hover.
 - Media (a generated 20 s H.264/AAC clip on the loopback server): playback shows the speaker in the sidebar row;
   leaving the tab starts automatic Picture in Picture and shows the sidebar mini player. The mini player's title had been

@@ -3,30 +3,15 @@
 #include "include/cef_browser.h"
 #include "include/cef_values.h"
 
-// Page capture and device emulation through DevTools. CEF's UI thread only. Everything decided about a picture or a
-// device is answered by the layout owner (FlareLayoutCapturePlan, FlareLayoutDevicePlan); this file runs the protocol calls
-// and owns the observers, the selection overlay and the per-page emulation state.
+// Device emulation and other DevTools protocol work. CEF's UI thread only. Everything decided about a device is answered
+// by the layout owner (FlareLayoutDevicePlan); this file runs the protocol calls and owns the observers and the per-page
+// emulation state.
 typedef void (^FlareDevToolsFeedback)(NSString* message, bool failed);
 
 // One DevTools protocol call. `done` runs once on the main queue with the result JSON (empty data when there is none), after
 // the call's observer and registration have been released, so the browser can close safely from inside it. `params` may be null.
 typedef void (^FlareDevToolsDone)(bool success, NSData* result);
 void FlareDevToolsCall(CefRefPtr<CefBrowser> browser, const char* method, CefRefPtr<CefDictionaryValue> params, FlareDevToolsDone done);
-
-// Captures the page. `kind` is "visible", "fullPage" or "region" (`region` is x, y, width, height in the page view's
-// points, top-left origin). `destinations`: comma separated "clipboard", "media", "card", "file" (`path` is absolute).
-// False when the capture cannot start: no page, or one already running for this page.
-// `profile` is the page's Flare profile (nil: Default).
-bool FlareDevToolsCapture(CefRefPtr<CefBrowser> browser, NSString* kind, NSArray<NSNumber*>* region, NSString* destinations, NSString* path,
-                        NSString* profile, void* connection, FlareDevToolsFeedback feedback);
-// Shows the selection overlay over the page; a drag captures that region to the clipboard, Media Library and card.
-bool FlareDevToolsStartOverlay(CefRefPtr<CefBrowser> browser, NSString* profile, void* connection, FlareDevToolsFeedback feedback);
-// Runtime checks: finishes a drag from one point to another (page view points) on the open overlay.
-bool FlareDevToolsOverlayDragForTest(double x1, double y1, double x2, double y2);
-bool FlareDevToolsOverlayOpen();
-void FlareDevToolsCloseOverlay();
-// The portrait capture panel for this page.
-bool FlareDevToolsShowPortrait(CefRefPtr<CefBrowser> browser, void* connection, FlareDevToolsFeedback feedback);
 
 // Device emulation: a preset name ("phone", "largePhone", "tablet", "laptop") or "off". False when nothing could start.
 bool FlareDevToolsEmulate(CefRefPtr<CefBrowser> browser, NSString* name, FlareDevToolsFeedback feedback);
@@ -59,7 +44,5 @@ void FlarePageBridgeInstall(CefRefPtr<CefBrowser> browser, NSString* binding, NS
 void FlarePageEvaluate(CefRefPtr<CefBrowser> browser, NSString* expression);
 // The page is gone (or its view is being dropped): its emulation ends with it.
 void FlareDevToolsBrowserClosed(int browser);
-// The page's view in points and the display scale, for tests.
-NSString* FlareDevToolsPageGeometry(CefRefPtr<CefBrowser> browser);
 // Releases every browser this file holds (before CefShutdown).
 void FlareDevToolsShutdown();

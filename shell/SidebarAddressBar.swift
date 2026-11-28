@@ -207,14 +207,12 @@ final class ChromiumAnchorMemo: ObservableObject { var frame: CGRect? }
 /// What the address pill's right-click menu lists, with the page and the window deciding which entries apply.
 struct ChromiumAddressMenuPlan: Equatable {
     var hasAddress: Bool
-    var offersCapture: Bool
     var toolbarVisible: Bool
     var showsFullURL: Bool
     var empty: Bool
     init(snapshot: ChromiumSidebarSnapshot, showsFullURL: Bool, empty: Bool) {
         let context = ChromiumPageToolsContext(snapshot: snapshot)
         hasAddress = context.webURL != nil
-        offersCapture = context.offersLibrary
         toolbarVisible = snapshot.workspaceLayout?.toolbarVisible ?? true
         self.showsFullURL = showsFullURL; self.empty = empty
     }
@@ -222,7 +220,7 @@ struct ChromiumAddressMenuPlan: Equatable {
     var toolbarTitle: String { toolbarVisible ? "Hide Toolbar" : "Show Toolbar" }
 }
 
-/// Copy URL, Share, Capture, Manage Extensions, then the display toggles. An empty pill offers Paste and Go instead.
+/// Copy URL, Share, Manage Extensions, then the display toggles. An empty pill offers Paste and Go instead.
 private struct ChromiumAddressContextMenu: View {
     @ObservedObject var model: ChromiumSidebarModel
     @Binding var showsFullURL: Bool
@@ -237,10 +235,6 @@ private struct ChromiumAddressContextMenu: View {
                 Button("Copy as Markdown Link") { model.send(.copyPageLink, name: "markdown") }
                 Button("Copy as Quote") { model.send(.copyPageLink, name: "quote") }
             }.disabled(!plan.hasAddress)
-            if plan.offersCapture {
-                Button("Capture…") { model.send(.capture, name: "overlay") }
-                Button("Capture Full Page") { model.send(.capture, name: "fullPage") }
-            }
         }
         Divider()
         Button("Manage Extensions…") { model.send(.command, command: .extensions) }

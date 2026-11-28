@@ -137,19 +137,6 @@ final class MediaModel: ObservableObject {
         guard let index = next.items.firstIndex(where: { $0.id == id }) else { return }
         next.items[index].title = title; adopt(next)
     }
-    /// Replaces an image item's picture with `data` (a refreshed live capture), keeping its identity and title. The new
-    /// picture must be the same format, so the file name stays right; returns false (with `error` set) otherwise.
-    func replaceImage(_ id: UUID, with data: Data) -> Bool {
-        guard let item = item(id), item.kind == .image, let url = fileURL(item) else { fail("That picture is no longer in the Media Library."); return false }
-        guard data.count <= Self.maxFileBytes, let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let type = CGImageSourceGetType(source) as String?,
-              (type == "public.png" && url.pathExtension == "png") || (type == "public.jpeg" && url.pathExtension == "jpg"),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int,
-              width > 0, height > 0, width <= Self.maxPixels / height else { fail("The new picture is not a usable image."); return false }
-        do { try StoreFiles.write(data, to: url); error = nil; objectWillChange.send(); return true }
-        catch { fail("Could not replace the picture: \(error.localizedDescription)"); return false }
-    }
     /// Removes metadata only. The managed file remains available in Finder.
     func remove(_ id: UUID) { var next = document; next.items.removeAll { $0.id == id }; adopt(next) }
     func item(_ id: UUID) -> MediaItem? { document.items.first { $0.id == id } }

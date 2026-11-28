@@ -1,5 +1,4 @@
 #import "PageDevTools.h"
-#include <cmath>
 #include <map>
 #include <vector>
 #include <string>
@@ -118,28 +117,12 @@ NSDictionary* TakeReply(char* text) {
   return [reply isKindOfClass:NSDictionary.class] ? reply : nil;
 }
 
-NSView* PageView(CefRefPtr<CefBrowser> browser) {
-  id handle = (__bridge id)browser->GetHost()->GetWindowHandle();
-  return [handle isKindOfClass:NSView.class] ? (NSView*)handle : nil;
-}
-NSWindow* PageWindow(CefRefPtr<CefBrowser> browser) {
-  id handle = (__bridge id)browser->GetHost()->GetWindowHandle();
-  if ([handle isKindOfClass:NSView.class]) return [(NSView*)handle window];
-  return [handle isKindOfClass:NSWindow.class] ? handle : nil;
-}
-double DisplayScale(CefRefPtr<CefBrowser> browser) {
-  NSWindow* window = PageWindow(browser);
-  return window ? window.backingScaleFactor : (NSScreen.mainScreen.backingScaleFactor ?: 2);
-}
 bool IsBlank(CefRefPtr<CefBrowser> browser) {
   std::string url = browser->GetMainFrame()->GetURL().ToString();
   return url.empty() || url == "about:blank";
 }
-bool Usable(CefRefPtr<CefBrowser> browser) {
-  return browser && browser->IsValid() && !browser->IsPopup() && browser->GetMainFrame() && !IsBlank(browser);
-}
 
-// MARK: Emulation state (used by captures: an emulated page is drawn at the device's pixel density)
+// MARK: Emulation state
 
 // Registered observers keep the browser's DevTools session attached while a device is emulated. They do nothing else
 // and hold no reference back to their registration, so dropping the entry releases both.
@@ -151,7 +134,6 @@ struct Emulation {
   std::string name;
   CefRefPtr<EmulationHold> observer;
   CefRefPtr<CefRegistration> registration;
-  double deviceScale = 1;
 };
 std::map<int, Emulation> emulations;
 std::map<int, bool> emulating;
@@ -270,250 +252,7 @@ void RunBoostSync(int identifier) {
   FlareDevToolsCall(state.browser, "Page.enable", ParamsFromJSON(@"{}"), ^(bool, NSData*) { BoostStep(identifier, entries, stale, 0, immediately); });
 }
 
-// MARK: Screenshot
-
-std::map<int, bool> capturing;
-
-// Page.getLayoutMetrics, the layout owner's plan, then Page.captureScreenshot. `done` gets the screenshot result JSON
-// (or nil with a reason) and the size the plan expects.
-typedef void (^ScreenshotDone)(NSData* result, NSString* error, NSString* expected);
-void Screenshot(CefRefPtr<CefBrowser> browser, NSString* kind, NSArray<NSNumber*>* region, double width, ScreenshotDone done) {
-  const int identifier = browser->GetIdentifier();
-  NSString* source = [NSString stringWithUTF8String:browser->GetMainFrame()->GetURL().ToString().c_str()];
-  auto finish = ^(NSData* result, NSString* error, NSString* expected) {
-    capturing.erase(identifier);
-    done(result, error, expected);
-  };
-  FlareDevToolsCall(browser, "Page.getLayoutMetrics", nullptr, ^(bool success, NSData* layout) {
-    id layoutObject = success ? JSONObject(layout) : nil;
-    if (!browser->IsValid() || !layoutObject) { finish(nil, @"The page did not report its size.", nil); return; }
-    auto emulated = emulations.find(identifier);
-    const double scale = emulated == emulations.end() ? DisplayScale(browser) : emulated->second.deviceScale;
-    NSMutableDictionary* request = [@{@"kind":kind,@"layout":layoutObject,@"deviceScale":@(scale),
-                                      @"zoom":@(std::pow(1.2, browser->GetHost()->GetZoomLevel()))} mutableCopy];
-    if (region) request[@"region"] = region;
-    if (width > 0) request[@"width"] = @(width);
-    NSString* requestJSON = JSONString(request);
-    NSDictionary* plan = requestJSON ? TakeReply(FlareLayoutCapturePlan(requestJSON.UTF8String)) : nil;
-    if (![plan[@"ok"] boolValue]) { finish(nil, plan[@"error"] ?: @"The capture could not be planned.", nil); return; }
-    NSString* expected = [NSString stringWithFormat:@"%dx%d", (int)[plan[@"width"] doubleValue], (int)[plan[@"height"] doubleValue]];
-    auto params = ParamsFromJSON(plan[@"params"]);
-    if (!params) { finish(nil, @"The capture could not be planned.", nil); return; }
-    FlareDevToolsCall(browser, "Page.captureScreenshot", params, ^(bool shot, NSData* picture) {
-      NSString* now = browser->IsValid() ? [NSString stringWithUTF8String:browser->GetMainFrame()->GetURL().ToString().c_str()] : nil;
-      if (!shot || !picture.length) finish(nil, @"The browser could not capture the page.", expected);
-      else if (![now isEqual:source]) finish(nil, @"The page changed during capture. Try again.", expected);
-      else finish(picture, nil, expected);
-    });
-  });
-}
-
-NSString* SummaryOf(NSDictionary* delivery) {
-  if (![delivery[@"ok"] boolValue]) return delivery[@"error"] ?: @"The capture could not be saved.";
-  NSMutableArray* where = [NSMutableArray array];
-  if ([delivery[@"copied"] boolValue]) [where addObject:@"copied"];
-  if ([delivery[@"media"] boolValue]) [where addObject:@"saved to Media"];
-  if ([delivery[@"file"] boolValue]) [where addObject:@"saved as a file"];
-  return where.count ? [@"Capture " stringByAppendingString:[where componentsJoinedByString:@" and "]] : @"Capture taken";
-}
-
-// MARK: Selection overlay
-
 }  // namespace
-
-@interface FlareCaptureOverlayView : NSView
-@property(nonatomic) NSPoint start;
-@property(nonatomic) NSPoint current;
-@property(nonatomic) BOOL dragging;
-@property(nonatomic, copy) void (^onRegion)(NSRect rect);
-@property(nonatomic, copy) void (^onAction)(NSString* name);
-@end
-@implementation FlareCaptureOverlayView
-- (BOOL)isFlipped { return YES; }
-- (BOOL)acceptsFirstResponder { return YES; }
-- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
-- (NSRect)selection {
-  return NSMakeRect(MIN(_start.x, _current.x), MIN(_start.y, _current.y), fabs(_start.x - _current.x), fabs(_start.y - _current.y));
-}
-- (void)mouseDown:(NSEvent*)event { _start = _current = [self convertPoint:event.locationInWindow fromView:nil]; _dragging = YES; [self setNeedsDisplay:YES]; }
-- (void)mouseDragged:(NSEvent*)event { _current = [self convertPoint:event.locationInWindow fromView:nil]; [self setNeedsDisplay:YES]; }
-- (void)mouseUp:(NSEvent*)event {
-  _current = [self convertPoint:event.locationInWindow fromView:nil];
-  [self finishDrag];
-}
-- (void)finishDrag {
-  const NSRect rect = [self selection];
-  _dragging = NO;
-  [self setNeedsDisplay:YES];
-  if (hypot(_current.x - _start.x, _current.y - _start.y) < 4) return;  // A click selects nothing.
-  if (_onRegion) _onRegion(rect);
-}
-- (void)keyDown:(NSEvent*)event { if (event.keyCode == 53) { if (_onAction) _onAction(@"cancel"); } else [super keyDown:event]; }
-- (void)drawRect:(NSRect)dirty {
-  NSBezierPath* path = [NSBezierPath bezierPathWithRect:self.bounds];
-  if (_dragging) [path appendBezierPath:[NSBezierPath bezierPathWithRoundedRect:[self selection] xRadius:4 yRadius:4]];
-  path.windingRule = NSWindingRuleEvenOdd;
-  [[NSColor colorWithWhite:0 alpha:0.32] setFill];
-  [path fill];
-  if (_dragging) {
-    NSBezierPath* edge = [NSBezierPath bezierPathWithRoundedRect:[self selection] xRadius:4 yRadius:4];
-    const CGFloat dash[] = {6, 4};
-    [edge setLineDash:dash count:2 phase:0];
-    edge.lineWidth = 1.5;
-    [NSColor.whiteColor setStroke];
-    [edge stroke];
-  }
-}
-@end
-
-@interface FlareCaptureOverlayPanel : NSPanel
-@end
-@implementation FlareCaptureOverlayPanel
-- (BOOL)canBecomeKeyWindow { return YES; }
-- (void)cancelOperation:(id)sender { FlareDevToolsCloseOverlay(); }
-@end
-
-@interface FlareCaptureBubbleTarget : NSObject
-@property(nonatomic, copy) void (^onAction)(NSString* name);
-- (void)press:(NSButton*)sender;
-@end
-@implementation FlareCaptureBubbleTarget
-- (void)press:(NSButton*)sender { if (_onAction) _onAction(sender.identifier); }
-@end
-
-namespace {
-FlareCaptureOverlayPanel* overlayPanel;
-FlareCaptureOverlayView* overlayView;
-FlareCaptureBubbleTarget* overlayTarget;
-
-void CloseOverlay() {
-  if (!overlayPanel) return;
-  [overlayPanel.parentWindow removeChildWindow:overlayPanel];
-  [overlayPanel orderOut:nil];
-  overlayPanel.contentView = nil;
-  overlayPanel = nil; overlayView = nil; overlayTarget = nil;
-}
-}  // namespace
-
-void FlareDevToolsCloseOverlay() { CloseOverlay(); }
-bool FlareDevToolsOverlayOpen() { return overlayPanel != nil; }
-bool FlareDevToolsOverlayDragForTest(double x1, double y1, double x2, double y2) {
-  if (!overlayView) return false;
-  overlayView.start = NSMakePoint(x1, y1);
-  overlayView.current = NSMakePoint(x2, y2);
-  [overlayView finishDrag];
-  return true;
-}
-
-bool FlareDevToolsCapture(CefRefPtr<CefBrowser> browser, NSString* kind, NSArray<NSNumber*>* region, NSString* destinations, NSString* path,
-                        NSString* profile, void* connection, FlareDevToolsFeedback feedback) {
-  if (!Usable(browser) || !connection || capturing.count(browser->GetIdentifier())) return false;
-  capturing[browser->GetIdentifier()] = true;
-  NSString* title = [NSString stringWithUTF8String:browser->GetMainFrame()->GetURL().ToString().c_str()];
-  NSString* address = title;
-  // The page title is not tracked here; Media items are named for the page's host, which is what identifies it.
-  NSString* host = [NSURLComponents componentsWithString:address].host;
-  if (host.length) title = host;
-  NSWindow* window = PageWindow(browser);
-  Screenshot(browser, kind, region, 0, ^(NSData* result, NSString* error, NSString* expected) {
-    if (!result) { feedback(error, true); fprintf(stderr, "Flare: capture %s failed: %s\n", kind.UTF8String, error.UTF8String); return; }
-    NSDictionary* delivery = TakeReply(FlareLayoutCaptureDeliver(connection, (__bridge void*)window, static_cast<const uint8_t*>(result.bytes), result.length,
-                                                              title.UTF8String, address.UTF8String, destinations.UTF8String, path.UTF8String));
-    fprintf(stderr, "Flare: capture %s expected %s %s\n", kind.UTF8String, expected.UTF8String, JSONString(delivery).UTF8String ?: "{}");
-    feedback(SummaryOf(delivery), ![delivery[@"ok"] boolValue]);
-  });
-  return true;
-}
-
-bool FlareDevToolsStartOverlay(CefRefPtr<CefBrowser> browser, NSString* profile, void* connection, FlareDevToolsFeedback feedback) {
-  NSView* view = PageView(browser);
-  if (!Usable(browser) || !connection || !view || !view.window) {
-    if (feedback) feedback(@"Open a page to capture it.", true);
-    return false;
-  }
-  CloseOverlay();
-  NSWindow* parent = view.window;
-  NSRect screenRect = [parent convertRectToScreen:[view convertRect:view.bounds toView:nil]];
-  overlayPanel = [[FlareCaptureOverlayPanel alloc] initWithContentRect:screenRect styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-  overlayPanel.releasedWhenClosed = NO;
-  overlayPanel.opaque = NO;
-  overlayPanel.backgroundColor = NSColor.clearColor;
-  overlayPanel.hasShadow = NO;
-  overlayPanel.hidesOnDeactivate = NO;
-  overlayView = [[FlareCaptureOverlayView alloc] initWithFrame:NSMakeRect(0, 0, screenRect.size.width, screenRect.size.height)];
-  overlayView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-  overlayTarget = [FlareCaptureBubbleTarget new];
-  __block CefRefPtr<CefBrowser> target = browser;
-  void (^capture)(NSString*, NSArray<NSNumber*>*) = ^(NSString* kind, NSArray<NSNumber*>* region) {
-    CloseOverlay();
-    if (target && target->IsValid()) FlareDevToolsCapture(target, kind, region, @"clipboard,media,card", nil, profile, connection, feedback);
-  };
-  overlayView.onRegion = ^(NSRect rect) { capture(@"region", @[@(rect.origin.x), @(rect.origin.y), @(rect.size.width), @(rect.size.height)]); };
-  overlayTarget.onAction = ^(NSString* name) {
-    if ([name isEqual:@"visible"] || [name isEqual:@"fullPage"]) capture(name, nil);
-    else if ([name isEqual:@"portrait"]) { CloseOverlay(); FlareDevToolsShowPortrait(target, connection, feedback); }
-    else CloseOverlay();
-  };
-  overlayView.onAction = overlayTarget.onAction;
-  // The hint and its choices sit at the top, like the WebKit app's bubble.
-  // The hint is measured, not guessed, so it keeps a gap before the first button in any font size or language.
-  NSTextField* hint = [NSTextField labelWithString:@"Drag to capture part of this page"];
-  hint.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
-  const CGFloat hintWidth = ceil([hint sizeThatFits:NSMakeSize(CGFLOAT_MAX, 18)].width);
-  const CGFloat bubbleWidth = 14 + hintWidth + 16 + (66 + 76 + 66 + 60) + 3 * 2 + 10;
-  NSVisualEffectView* bubble = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, bubbleWidth, 36)];
-  bubble.material = NSVisualEffectMaterialHUDWindow;
-  bubble.blendingMode = NSVisualEffectBlendingModeWithinWindow;
-  bubble.state = NSVisualEffectStateActive;
-  bubble.wantsLayer = YES;
-  bubble.layer.cornerRadius = 18;
-  hint.frame = NSMakeRect(14, 9, hintWidth, 18);
-  [bubble addSubview:hint];
-  CGFloat x = 14 + hintWidth + 16;
-  for (NSArray* entry in @[@[@"Visible", @"visible", @66], @[@"Full Page", @"fullPage", @76], @[@"Portrait", @"portrait", @66], @[@"Cancel", @"cancel", @60]]) {
-    NSButton* button = [NSButton buttonWithTitle:entry[0] target:overlayTarget action:@selector(press:)];
-    button.identifier = entry[1];
-    button.controlSize = NSControlSizeSmall;
-    button.bezelStyle = NSBezelStyleRounded;
-    button.frame = NSMakeRect(x, 6, [entry[2] doubleValue], 24);
-    x += [entry[2] doubleValue] + 2;
-    [bubble addSubview:button];
-  }
-  bubble.frame = NSMakeRect((screenRect.size.width - bubbleWidth) / 2, 14, bubbleWidth, 36);
-  bubble.autoresizingMask = NSViewMinXMargin | NSViewMaxXMargin | NSViewMaxYMargin;
-  [overlayView addSubview:bubble];
-  overlayPanel.contentView = overlayView;
-  [parent addChildWindow:overlayPanel ordered:NSWindowAbove];
-  [overlayPanel makeKeyAndOrderFront:nil];
-  [overlayPanel makeFirstResponder:overlayView];
-  fprintf(stderr, "Flare: capture overlay opened %dx%d\n", (int)screenRect.size.width, (int)screenRect.size.height);
-  return true;
-}
-
-// MARK: Portrait
-
-namespace {
-CefRefPtr<CefBrowser> portraitBrowser;
-void PortraitRequest(uint64_t token) {
-  CefRefPtr<CefBrowser> browser = portraitBrowser;
-  auto fail = ^(NSString* message) { FlareLayoutPortraitDeliver(token, nullptr, 0, message.UTF8String); };
-  if (!Usable(browser) || capturing.count(browser->GetIdentifier())) { fail(@"The page is not ready to capture."); return; }
-  capturing[browser->GetIdentifier()] = true;
-  Screenshot(browser, @"portrait", nil, 1200, ^(NSData* result, NSString* error, NSString* expected) {
-    if (!result) { fail(error); return; }
-    fprintf(stderr, "Flare: portrait capture expected %s\n", expected.UTF8String);
-    FlareLayoutPortraitDeliver(token, static_cast<const uint8_t*>(result.bytes), result.length, nullptr);
-  });
-}
-}  // namespace
-
-bool FlareDevToolsShowPortrait(CefRefPtr<CefBrowser> browser, void* connection, FlareDevToolsFeedback feedback) {
-  if (!Usable(browser) || !connection) { if (feedback) feedback(@"Open a page to capture it in portrait mode.", true); return false; }
-  portraitBrowser = browser;
-  NSString* address = [NSString stringWithUTF8String:browser->GetMainFrame()->GetURL().ToString().c_str()];
-  NSString* host = [NSURLComponents componentsWithString:address].host;
-  return FlareLayoutShowPortrait(connection, (__bridge void*)PageWindow(browser), (host.length ? host : address).UTF8String, address.UTF8String, PortraitRequest);
-}
 
 // MARK: Emulation
 
@@ -564,7 +303,6 @@ bool FlareDevToolsEmulate(CefRefPtr<CefBrowser> browser, NSString* name, FlareDe
     } else {
       Emulation state;
       state.name = name.UTF8String;
-      state.deviceScale = [plan[@"deviceScaleFactor"] doubleValue];
       state.observer = new EmulationHold();
       state.registration = browser->GetHost()->AddDevToolsMessageObserver(state.observer);
       emulations[identifier] = state;
@@ -812,25 +550,14 @@ void FlareDevToolsBrowserClosed(int browser) {
   boostSyncs.erase(browser);
   if (emulations.erase(browser)) fprintf(stderr, "Flare: emulation ended %d\n", browser);
   emulating.erase(browser);
-  capturing.erase(browser);
-  if (portraitBrowser && portraitBrowser->GetIdentifier() == browser) { portraitBrowser = nullptr; FlareLayoutCloseCapturePanels(); }
 }
 
-NSString* FlareDevToolsPageGeometry(CefRefPtr<CefBrowser> browser) {
-  NSView* view = PageView(browser);
-  NSSize size = view ? view.bounds.size : NSZeroSize;
-  return [NSString stringWithFormat:@"%dx%d scale %g", (int)size.width, (int)size.height, DisplayScale(browser)];
-}
-
-// CEF needs every browser reference gone before CefShutdown: the overlay, the portrait page and emulation holds.
+// CEF needs every browser reference gone before CefShutdown: pending calls, sessions and emulation holds.
 void FlareDevToolsShutdown() {
   AbortPendingCalls(0, false);
   pickSessions.clear();
   bridgeSessions.clear();
-  CloseOverlay();
-  portraitBrowser = nullptr;
   boostSyncs.clear();
   emulations.clear();
   emulating.clear();
-  capturing.clear();
 }

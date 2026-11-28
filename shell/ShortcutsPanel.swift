@@ -22,13 +22,13 @@ enum ChromiumShortcuts {
             // One action serves several items: each is its own command, named with its submenu ("Global Shortcut Off").
             guard let choice = (item.representedObject as? String) ?? (item.representedObject as? NSNumber)?.stringValue else { return nil }
             let id = "\(name)\(choice)"
-            if name != "capturePage:", let parent = item.menu?.title { fullNames[id] = "\(parent) \(item.title)" }
+            if let parent = item.menu?.title { fullNames[id] = "\(parent) \(item.title)" }
             return id
         case let name: return name
         }
     }
 
-    private static let choiceActions: Set<String> = ["capturePage:", "emulateDevice:", "chooseQuickWindow:", "switchSpace:"]
+    private static let choiceActions: Set<String> = ["emulateDevice:", "chooseQuickWindow:", "switchSpace:"]
     private static var fullNames: [String: String] = [:]
     /// What the shortcut list calls an entry: its title, or submenu and title for items such as "Off" and "Never".
     static func displayTitle(_ entry: ShortcutRegistry.Entry) -> String { fullNames[entry.id] ?? entry.title }

@@ -90,8 +90,8 @@ enum ChromiumMediaScript {
         """)
 }
 
-/// The Media Library model for this data root: one, shared by the Library, Downloads and captures, so a picture saved from a
-/// capture shows in an open Library at once.
+/// The Media Library model for this data root: one, shared by the Library and Downloads, so media added in one place
+/// shows in an open Library at once.
 @MainActor
 enum ChromiumMediaLibrary {
     /// The data root the browser windows use; set by the native shell when the layout connection starts.

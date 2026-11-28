@@ -44,7 +44,6 @@ MainActor.assumeIsolated { runPreservationTests(root: root) }
 MainActor.assumeIsolated {
     runWorkspaceFavoriteTests(root: root)
     runSplitDirectionalTests(root: root)
-    runCaptureTests(root: root)
 }
 
 try? FileManager.default.removeItem(at: root)

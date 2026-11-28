@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // One design system for Flare's panel windows in the Chromium app (Settings, Shortcuts, Site Styles, Downloads, Archive,
-// Site Settings, Profile Settings, Translate, Themes, Import, Ask on Page, Capture). It lives in shell/ only: the WebKit
+// Site Settings, Profile Settings, Translate, Themes, Import, Ask on Page). It lives in shell/ only: the WebKit
 // app never sees it and keeps its own look. Panels use these tokens and styles instead of their own sizes and colours.
 //
 //   spacing   4 / 8 / 12 / 16 / 24            radii   6 / 10 / 14
@@ -178,7 +178,7 @@ enum PanelWindowKind {
     case wide
     /// Fixed-width dialogs sized by their content: Translate, Import, Theme.
     case dialog
-    /// Small tool windows: Ask on Page, Link Summary, Capture portrait.
+    /// Small tool windows: Ask on Page, Link Summary.
     case utility
 
     var size: NSSize {
@@ -584,24 +584,21 @@ private struct PanelButtonBody: View {
 /// A square glyph button (edit, delete, restore): quiet until hovered, red for destructive ones.
 struct PanelIconButtonStyle: ButtonStyle {
     var destructive = false
-    /// Full-contrast glyph at rest, for icon-only rows floating over a material (the capture card).
-    var strong = false
     func makeBody(configuration: Configuration) -> some View {
-        PanelIconButtonBody(configuration: configuration, destructive: destructive, strong: strong)
+        PanelIconButtonBody(configuration: configuration, destructive: destructive)
     }
 }
 
 private struct PanelIconButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let destructive: Bool
-    var strong = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduced
     @StateObject private var hovering = Flag()
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: PanelRadius.small, style: .continuous)
-        let tone = hovering.on ? (destructive ? PanelColor.danger : PanelColor.textPrimary) : (strong ? PanelColor.textPrimary : PanelColor.textSecondary)
+        let tone = hovering.on ? (destructive ? PanelColor.danger : PanelColor.textPrimary) : PanelColor.textSecondary
         configuration.label
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(tone)

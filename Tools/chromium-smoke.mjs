@@ -124,29 +124,6 @@ function pngIcon(r,g,b) {
   const header=Buffer.alloc(13); header.writeUInt32BE(w,0); header.writeUInt32BE(h,4); header[8]=8; header[9]=6;
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',zlib.deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
 }
-// Decodes an 8-bit RGB or RGBA PNG (all five scanline filters), for checking real captures pixel by pixel.
-function decodePNG(buffer) {
-  assert.deepEqual([...buffer.subarray(0,8)],[137,80,78,71,13,10,26,10],'a capture is a PNG');
-  let offset=8, width=0, height=0, depth=0, type=0; const parts=[];
-  while (offset<buffer.length) {
-    const length=buffer.readUInt32BE(offset), kind=buffer.toString('latin1',offset+4,offset+8), data=buffer.subarray(offset+8,offset+8+length);
-    if (kind==='IHDR') { width=data.readUInt32BE(0); height=data.readUInt32BE(4); depth=data[8]; type=data[9]; }
-    if (kind==='IDAT') parts.push(data);
-    offset+=12+length;
-  }
-  assert.ok(depth===8 && (type===2 || type===6),'PNG captures are 8-bit RGB or RGBA');
-  const bpp=type===6?4:3, stride=width*bpp, raw=zlib.inflateSync(Buffer.concat(parts)), pixels=Buffer.alloc(stride*height);
-  for (let y=0;y<height;y++) {
-    const filter=raw[y*(stride+1)], line=raw.subarray(y*(stride+1)+1,(y+1)*(stride+1)), out=pixels.subarray(y*stride,(y+1)*stride), above=y?pixels.subarray((y-1)*stride,y*stride):Buffer.alloc(stride);
-    for (let x=0;x<stride;x++) {
-      const a=x>=bpp?out[x-bpp]:0, b=above[x], c=x>=bpp?above[x-bpp]:0;
-      const p=a+b-c, pa=Math.abs(p-a), pb=Math.abs(p-b), pc=Math.abs(p-c);
-      const predictor=[0,a,b,(a+b)>>1,pa<=pb&&pa<=pc?a:pb<=pc?b:c][filter];
-      out[x]=(line[x]+predictor)&255;
-    }
-  }
-  return {width,height,pixel:(x,y)=>{const o=y*stride+x*bpp;return [pixels[o],pixels[o+1],pixels[o+2]];}};
-}
 const faviconHits = {};
 let blockedHits = 0;
 const slowDownloadHits = {};
@@ -256,11 +233,11 @@ const server = http.createServer((request, response) => {
     response.writeHead(200, {'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="download.pdf"'});
     response.end('%PDF-1.4 Flare fixture'); return;
   }
-  if (request.url === '/capture' || request.url === '/capture-tall') {
-    // Three bands of known colour: red 0-600, green 600-2200, blue 2200 to the end. The tall page is 12000 px high.
-    const total = request.url === '/capture' ? 3000 : 12000;
+  if (request.url === '/device') {
+    // A plain responsive page for device emulation: three colour bands, 3000 px high.
+    const total = 3000;
     response.setHeader('Content-Type','text/html');
-    response.end(`<!doctype html><title>Capture fixture</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0}div{width:100%}#a{height:600px;background:rgb(255,0,0)}#b{height:1600px;background:rgb(0,255,0)}#c{height:${total-2200}px;background:rgb(0,0,255)}</style><div id="a"></div><div id="b"></div><div id="c"></div>`); return;
+    response.end(`<!doctype html><title>Device fixture</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0}div{width:100%}#a{height:600px;background:rgb(255,0,0)}#b{height:1600px;background:rgb(0,255,0)}#c{height:${total-2200}px;background:rgb(0,0,255)}</style><div id="a"></div><div id="b"></div><div id="c"></div>`); return;
   }
   // Downloads. A page of links, a small file, and a file served slowly enough to pause, resume, cancel and retry.
   if (request.url === '/downloads') {
@@ -1653,7 +1630,7 @@ try {
       check(await until(async()=>{const k=await menuKey('Hide Toolbar');return k.key==='y'&&k.mask===(command|option);},'menu follows saved shortcut'),'a saved shortcut reaches the menu bar item');
       check(await until(async()=>(await menuKey('New Tab')).key==='','new tab unbound'),'a removed shortcut clears the menu key');
       check((await menuKey('Reload')).key==='r','a command that was not changed keeps its shortcut');
-      check((await menuKey('Capture…')).key==='2' && (await Promise.all(['Capture Visible Page','Capture Full Page','Capture in Portrait Mode…'].map(menuKey))).every(item=>item.found && item.key===''),'only Capture… carries ⇧⌘2; the other capture items have no shortcut of their own');
+      check((await Promise.all(['Capture…','Capture Visible Page','Capture Full Page','Capture in Portrait Mode…'].map(menuKey))).every(item=>!item.found),'the page Capture items are gone from the menu bar (macOS screenshots replace them)');
       await layoutCommand(app,'setShortcuts',window,{shortcuts:{}});
       check(await until(async()=>{const k=await menuKey('Hide Toolbar');const t=await menuKey('New Tab');return k.key==='b'&&k.mask===(command|shift)&&t.key==='t';},'defaults restored'),'restoring defaults puts the menu keys back');
     }
@@ -2321,165 +2298,16 @@ try {
         await goto(origin+'/').catch(()=>{});
       }
       check((await layoutCommand(app,'snapshot',window)).layout.workspaces.length===2 && (await nativeCommand(app,'status')).length===1,'the page-script checks leave two Spaces and one window');
-    // Page capture (region, full page, portrait) and device emulation, through DevTools. Captures go to a private
-    // pasteboard and a temporary folder; the user's clipboard is never read or written.
+    // Device emulation through DevTools.
     {
-      const captureDir = path.join(root,'captures');
-      await fs.mkdir(captureDir,{recursive:true});
-      await nativeCommand(app,`capture-pasteboard flare-capture-test-${process.pid}`);
-      const facts = ()=>app.cdp.evaluate(boostSession,`({w:innerWidth,h:innerHeight,dpr:devicePixelRatio,y:scrollY,total:document.documentElement.scrollHeight,ua:navigator.userAgent})`);
-      const shoot = async fields=>{
-        const mark = app.text.length, kind = fields.kind;
-        await nativeCommand(app,'capture '+JSON.stringify(fields));
-        const found = await until(()=>new RegExp(`Flare: capture (?:not started|${kind} (?:expected (\\d+)x(\\d+) (\\{.*\\})|failed: (.*)))`).exec(app.text.slice(mark)),'capture '+kind);
-        if (found[0].includes('not started')) return {refused:true};
-        return found[3] ? {expected:[+found[1],+found[2]],delivery:JSON.parse(found[3])} : {failed:found[4]};
-      };
-      const picture = async name=>decodePNG(await fs.readFile(path.join(captureDir,name)));
-      // The browser draws in the display's colour space, so sRGB red reads back as (234, 51, 35) on a P3 screen: a band is
-      // recognised by its dominant channel, never by exact values.
-      const RED='red', GREEN='green', BLUE='blue';
-      const isColor = ([r,g,b],name)=>name==='red'?r>180&&g<110&&b<110:name==='green'?g>180&&r<160&&b<130:b>180&&r<90&&g<90;
-      const captureURL = origin+'/capture';
-      let emulationRecord = null;
+      const facts = ()=>app.cdp.evaluate(boostSession,`({w:innerWidth,h:innerHeight,dpr:devicePixelRatio,ua:navigator.userAgent})`);
+      const deviceURL = origin+'/device';
+      let mark;
       try {
-        await app.cdp.send('Page.navigate',{url:captureURL},boostSession);
-        await until(()=>app.cdp.evaluate(boostSession,`location.href===${JSON.stringify(captureURL)} && document.readyState==='complete'`),'capture fixture page');
-        const record = await until(async()=>(await layoutCommand(app,'snapshot',window)).layout.workspaces.flatMap(w=>w.tabs).find(t=>t.url===captureURL)?.id,'capture fixture page saved');
+        await app.cdp.send('Page.navigate',{url:deviceURL},boostSession);
+        await until(()=>app.cdp.evaluate(boostSession,`location.href===${JSON.stringify(deviceURL)} && document.readyState==='complete'`),'device fixture page');
+        const record = await until(async()=>(await layoutCommand(app,'snapshot',window)).layout.workspaces.flatMap(w=>w.tabs).find(t=>t.url===deviceURL)?.id,'device fixture page saved');
         await nativeCommand(app,'ui '+JSON.stringify({operation:'selectPage',record}));
-        const base = await facts();
-        check(base.total===3000 && base.dpr>=1,'the capture fixture page is 3000 CSS pixels tall');
-
-        // Visible page: the viewport as shown, at the display scale.
-        await app.cdp.evaluate(boostSession,'window.scrollTo(0,0);true');
-        let result = await shoot({kind:'visible',destinations:'file',path:path.join(captureDir,'visible.png')});
-        let shot = await picture('visible.png');
-        check(result.delivery?.ok && result.delivery.file && shot.width===result.expected[0] && shot.height===result.expected[1],'a visible capture is saved as a PNG of the size the plan expected');
-        check(shot.width===Math.round(base.w*base.dpr) && shot.height===Math.round(base.h*base.dpr),'the visible capture is the page viewport times the display scale, from the page\'s own measurements');
-        check(isColor(shot.pixel(5,5),RED) && isColor(shot.pixel(shot.width-5,Math.min(shot.height-5,Math.round(500*base.dpr))),RED),'a capture at the top of the page shows its top band');
-        // Scroll offset: the same visible capture lower down shows different content.
-        await app.cdp.evaluate(boostSession,'window.scrollTo(0,650);true');
-        check((await facts()).y===650 && base.h<1500,'the page is scrolled to 650 with a viewport shorter than the green band');
-        await shoot({kind:'visible',destinations:'file',path:path.join(captureDir,'visible-scrolled.png')});
-        shot = await picture('visible-scrolled.png');
-        check(isColor(shot.pixel(5,5),GREEN) && isColor(shot.pixel(shot.width-5,shot.height-5),GREEN),'a capture after scrolling shows the part of the page that is visible');
-
-        // Region: view points plus the scroll offset reach the right document position.
-        await app.cdp.evaluate(boostSession,'window.scrollTo(0,400);true');
-        const at400 = await facts();
-        check(at400.y===400,'the page is scrolled to 400 before the region capture');
-        result = await shoot({kind:'region',region:[10,150,120,100],destinations:'file',path:path.join(captureDir,'region.png')});
-        shot = await picture('region.png');
-        const dpr = base.dpr;
-        check(result.delivery?.ok && shot.width===result.expected[0] && shot.height===result.expected[1] && shot.width===Math.round(120*dpr) && shot.height===Math.round(100*dpr),'a dragged region is saved at its own size times the display scale');
-        // Document y 550..650 spans the red/green boundary at 600: view y 150..250, boundary 50 points into the picture.
-        check(isColor(shot.pixel(5,Math.round(40*dpr)),RED) && isColor(shot.pixel(5,Math.round(60*dpr)),GREEN),'a region under scroll covers the document rows it was dragged over, not the top of the page');
-        check((await facts()).y===400,'a region capture does not move the page');
-        result = await shoot({kind:'region',region:[10,10,4,4],destinations:'file',path:path.join(captureDir,'tiny.png')});
-        check(result.failed?.includes('too small') && !(await fs.stat(path.join(captureDir,'tiny.png')).catch(()=>null)),'a click-sized region is refused and writes nothing');
-        result = await shoot({kind:'region',region:[0,0,40,40],destinations:'file',path:'relative.png'});
-        check(result.delivery && !result.delivery.ok && !result.delivery.file,'a relative output path is refused');
-
-        // Full page, from a scrolled position: the whole document from its top, and the scroll position is left alone.
-        await app.cdp.evaluate(boostSession,'window.scrollTo(0,1100);true');
-        result = await shoot({kind:'fullPage',destinations:'file',path:path.join(captureDir,'full.png')});
-        shot = await picture('full.png');
-        check(result.delivery?.ok && shot.width===result.expected[0] && shot.height===result.expected[1] && shot.height===Math.round(3000*dpr),'a full-page capture is as tall as the whole document');
-        check(isColor(shot.pixel(5,5),RED) && isColor(shot.pixel(5,Math.round(1000*dpr)),GREEN) && isColor(shot.pixel(5,Math.round(2500*dpr)),BLUE),'a full-page capture shows every band of the page, top to bottom');
-        check((await facts()).y===1100,'a full-page capture leaves the page where the user scrolled it');
-        // A very tall page is scaled down to the shared pixel limit.
-        const tallURL = origin+'/capture-tall';
-        await app.cdp.send('Page.navigate',{url:tallURL},boostSession);
-        await until(()=>app.cdp.evaluate(boostSession,`location.href===${JSON.stringify(tallURL)} && document.readyState==='complete'`),'tall capture page');
-        result = await shoot({kind:'fullPage',destinations:'file',path:path.join(captureDir,'tall.png')});
-        shot = await picture('tall.png');
-        check(result.delivery?.ok && shot.width===result.expected[0] && shot.height===result.expected[1] && shot.height<=16384 && shot.height<12000*dpr,'a very tall page is scaled down to the pixel limit instead of being cut off');
-        check(isColor(shot.pixel(5,5),RED) && isColor(shot.pixel(5,shot.height-5),BLUE),'the scaled capture still reaches the bottom of the page');
-        await app.cdp.send('Page.navigate',{url:captureURL},boostSession);
-        await until(()=>app.cdp.evaluate(boostSession,`location.href===${JSON.stringify(captureURL)} && document.readyState==='complete'`),'capture fixture page again');
-
-        // Destinations: clipboard (private pasteboard), Media Library and card.
-        await nativeCommand(app,'capture-panels-close');
-        result = await shoot({kind:'visible',destinations:'clipboard'});
-        let state = await until(async()=>{const mark=app.text.length;await nativeCommand(app,'capture-state clipboard');return /capture state clipboard (\{.*\})/.exec(app.text.slice(mark))?.[1];},'clipboard state').then(JSON.parse);
-        check(result.delivery?.copied && state.png && state.width===result.expected[0] && state.height===result.expected[1],'a capture is copied to the clipboard as a PNG of the expected size');
-        const mediaFiles = async dir=>{ const found=[]; for (const entry of await fs.readdir(dir,{withFileTypes:true}).catch(()=>[])) { const full=path.join(dir,entry.name); if (entry.isDirectory()) found.push(...await mediaFiles(full)); else if (entry.name==='media.json') found.push(full); } return found; };
-        result = await shoot({kind:'visible',destinations:'media'});
-        const mediaPath = await until(async()=>(await mediaFiles(profile))[0],'Media Library file');
-        const media = JSON.parse(await fs.readFile(mediaPath,'utf8'));
-        check(result.delivery?.media && media.items.some(item=>item.title.startsWith('Capture — ') && item.sourceURL===captureURL),'a capture is kept in the Media Library with the page address');
-        result = await shoot({kind:'visible',destinations:'card'});
-        state = await until(async()=>{const mark=app.text.length;await nativeCommand(app,'capture-state card');return /capture state card (\{.*\})/.exec(app.text.slice(mark))?.[1];},'card state').then(JSON.parse);
-        check(result.delivery?.card && state.shown,'a capture shows its card');
-        await nativeCommand(app,'capture-panels-close');
-        state = await until(async()=>{const mark=app.text.length;await nativeCommand(app,'capture-state card');return /capture state card (\{.*\})/.exec(app.text.slice(mark))?.[1];},'card closed state').then(JSON.parse);
-        check(!state.shown,'closing the card removes it');
-        // The sidebar's own action takes all three destinations at once, like the WebKit capture.
-        let mark = app.text.length;
-        await nativeCommand(app,'ui '+JSON.stringify({operation:'capture',name:'visible'}));
-        const viaMenu = await until(()=>/Flare: capture visible expected \d+x\d+ (\{.*\})/.exec(app.text.slice(mark)),'sidebar capture');
-        const menuDelivery = JSON.parse(viaMenu[1]);
-        check(menuDelivery.ok && menuDelivery.copied && menuDelivery.media && menuDelivery.card,'the sidebar Capture action copies, saves to Media and shows the card');
-        await nativeCommand(app,'capture-panels-close');
-        mark = app.text.length;
-        await nativeCommand(app,'ui '+JSON.stringify({operation:'capture',name:'sideways'}));
-        await delay(400);
-        check(!/capture visible|capture fullPage|capture overlay/.test(app.text.slice(mark)),'an unknown capture mode is refused by the action checker');
-
-        // Selection overlay: a drag selects a region and captures it; a click selects nothing; Cancel closes it.
-        await app.cdp.evaluate(boostSession,'window.scrollTo(0,300);true');
-        mark = app.text.length;
-        await nativeCommand(app,'capture-overlay');
-        const opened = await until(()=>/capture overlay (opened (\d+)x(\d+)|refused|started)/.exec(app.text.slice(mark)),'overlay start');
-        check(app.text.slice(mark).includes('capture overlay opened') && !app.text.slice(mark).includes('overlay refused'),'the selection overlay opens over the page');
-        mark = app.text.length;
-        await nativeCommand(app,'capture-overlay-drag 30 40 32 42');
-        await delay(500);
-        check(!/capture region/.test(app.text.slice(mark)),'a click-sized drag on the overlay captures nothing');
-        mark = app.text.length;
-        await nativeCommand(app,'capture-overlay-drag 20 30 140 100');
-        const dragged = await until(()=>/capture region expected (\d+)x(\d+) (\{.*\})/.exec(app.text.slice(mark)),'overlay region capture');
-        const dragDelivery = JSON.parse(dragged[3]);
-        check(+dragged[1]===Math.round(120*dpr) && +dragged[2]===Math.round(70*dpr) && dragDelivery.ok && dragDelivery.copied && dragDelivery.media && dragDelivery.card,'a drag on the overlay captures that region to the clipboard, Media Library and card');
-        mark = app.text.length;
-        await nativeCommand(app,'capture-overlay-close');
-        check(await until(()=>app.text.slice(mark).includes('capture overlay closed'),'overlay closed'),'the overlay is gone once a region was captured');
-        await nativeCommand(app,'capture-panels-close');
-        mark = app.text.length;
-        await nativeCommand(app,'capture-overlay');
-        await until(()=>app.text.slice(mark).includes('capture overlay opened'),'overlay reopened');
-        mark = app.text.length;
-        await nativeCommand(app,'capture-overlay-close');
-        check(await until(()=>app.text.slice(mark).includes('capture overlay closed'),'overlay cancelled'),'Cancel closes the overlay without capturing');
-
-        // Blank pages cannot be captured.
-        await app.cdp.send('Page.navigate',{url:'about:blank'},boostSession);
-        await until(()=>app.cdp.evaluate(boostSession,`location.href==='about:blank'`),'blank page');
-        result = await shoot({kind:'visible',destinations:'clipboard'});
-        check(result.refused===true,'a blank page cannot be captured');
-        await app.cdp.send('Page.navigate',{url:captureURL},boostSession);
-        await until(()=>app.cdp.evaluate(boostSession,`location.href===${JSON.stringify(captureURL)} && document.readyState==='complete'`),'capture fixture page for portrait');
-
-        // Portrait: the visible page, framed on the shared canvas, with a changeable background.
-        await app.cdp.evaluate(boostSession,'window.scrollTo(0,0);true');
-        const view = await facts();
-        mark = app.text.length;
-        await nativeCommand(app,'capture-portrait');
-        check(await until(()=>app.text.slice(mark).includes('portrait panel started'),'portrait start'),'the portrait panel opens for the selected page');
-        const expectedHeight = Math.round(1200*view.h/view.w);
-        const canvasHeight = Math.max(1600,Math.round(1360*expectedHeight/1200)+240);
-        const ready = await until(async()=>{const at=app.text.length;await nativeCommand(app,'capture-state portrait');const found=/capture state portrait (\{.*\})/.exec(app.text.slice(at))?.[1];const parsed=found&&JSON.parse(found);return parsed?.ready?parsed:null;},'portrait ready');
-        check(app.text.slice(mark).includes(`portrait capture expected 1200x${expectedHeight}`),'the portrait picture is requested 1200 pixels wide');
-        check(ready.width===1600 && Math.abs(ready.height-canvasHeight)<=2,'the portrait is framed on the shared 1600-pixel canvas');
-        await nativeCommand(app,'portrait-control hue 0.4');
-        state = await until(async()=>{const at=app.text.length;await nativeCommand(app,'capture-state portrait');const found=/capture state portrait (\{.*\})/.exec(app.text.slice(at))?.[1];const parsed=found&&JSON.parse(found);return parsed?.ready?parsed:null;},'portrait recoloured');
-        check(state.width===1600,'changing the background keeps the framed picture');
-        await nativeCommand(app,'portrait-control copy');
-        state = await until(async()=>{const at=app.text.length;await nativeCommand(app,'capture-state clipboard');return /capture state clipboard (\{.*\})/.exec(app.text.slice(at))?.[1];},'portrait clipboard').then(JSON.parse);
-        check(state.png && state.width===1600 && Math.abs(state.height-canvasHeight)<=2,'Copy puts the framed portrait on the clipboard');
-        await nativeCommand(app,'capture-panels-close');
-        state = await until(async()=>{const at=app.text.length;await nativeCommand(app,'capture-state portrait');return /capture state portrait (\{.*\})/.exec(app.text.slice(at))?.[1];},'portrait closed').then(JSON.parse);
-        check(!state.ready && state.phase==='none','closing the portrait panel drops its picture');
 
         // Device emulation: the page really changes, a menu choice replaces it, Off restores everything.
         const original = await facts();
@@ -2496,9 +2324,6 @@ try {
         let device = await facts();
         check(device.w===390 && device.h===844 && device.dpr===3 && device.ua.includes('iPhone') && await status()==='phone','the phone preset changes the page\'s size, pixel density and browser identity');
         check(await app.cdp.evaluate(boostSession,`matchMedia('(max-width: 400px)').matches && navigator.maxTouchPoints===5 && 'ontouchstart' in window`),'the page\'s own media queries and touch support see a phone');
-        result = await shoot({kind:'visible',destinations:'file',path:path.join(captureDir,'phone.png')});
-        shot = await picture('phone.png');
-        check(result.delivery?.ok && shot.width===1170 && shot.height===2532 && shot.width===result.expected[0] && shot.height===result.expected[1],'a capture while emulating a phone is drawn at the phone\'s size and pixel density');
         await emulate('tablet');
         device = await facts();
         check(device.w===768 && device.h===1024 && device.dpr===2 && device.ua.includes('iPad') && !device.ua.includes('iPhone') && await status()==='tablet','choosing another device replaces the first');
@@ -2516,7 +2341,7 @@ try {
         await nativeCommand(app,'emulate responsive');
         check(await until(()=>app.text.slice(mark).includes('emulate refused'),'unknown device refused'),'a preset that is not a device is refused');
         // Closing the page ends its emulation.
-        const extraURL = origin+'/capture#emulated';
+        const extraURL = origin+'/device#emulated';
         const extra = (await layoutCommand(app,'createTab',window,{url:extraURL,title:'Emulated',select:false})).id;
         await nativeCommand(app,'ui '+JSON.stringify({operation:'selectPage',record:extra}));
         const extraTarget = await until(async()=>(await app.cdp.targets()).find(t=>t.type==='page'&&t.url===extraURL),'emulated page target');
@@ -2533,14 +2358,12 @@ try {
         check(await until(()=>app.text.slice(mark).includes(`emulation ended ${on[1]}`),'emulation ended with the page'),'closing the page ends its emulation');
         await nativeCommand(app,'ui '+JSON.stringify({operation:'selectPage',record}));
       } finally {
-        await nativeCommand(app,'capture-overlay-close').catch(()=>{});
-        await nativeCommand(app,'capture-panels-close').catch(()=>{});
         // Emulation ends whatever happened above (a page that is not emulated just says so).
         await nativeCommand(app,'emulate off').catch(()=>{});
         await delay(500);
         await goto(origin+'/').catch(()=>{});
       }
-      check((await layoutCommand(app,'snapshot',window)).layout.workspaces.length===2 && (await nativeCommand(app,'status')).length===1,'the capture and emulation checks leave two Spaces and one window');
+      check((await layoutCommand(app,'snapshot',window)).layout.workspaces.length===2 && (await nativeCommand(app,'status')).length===1,'the emulation checks leave two Spaces and one window');
       // Tab unloading and Auto-Archive, blank windows and the layout
       // side of cross-Space splits(the native panes are checked in Flare's own window). Sweeps are limited to the
       // pages made here, so nothing else in this window is unloaded or archived.
@@ -2657,7 +2480,6 @@ try {
         } finally {
           await goto(origin+'/').catch(()=>{});
           if (blankTarget) await app.cdp.send('Target.closeTarget',{targetId:blankTarget.targetId}).catch(()=>{});
-          await nativeCommand(app,'capture-panels-close').catch(()=>{});
           await layoutCommand(app,'assignProfile',window,{id:projects}).catch(()=>{});
           if (workProfile) await refused('deleteProfile',{id:workProfile}).catch(()=>{});
           await nativeCommand(app,'ui '+JSON.stringify({operation:'selectWorkspace',workspace:home})).catch(()=>{});

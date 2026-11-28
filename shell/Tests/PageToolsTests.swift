@@ -8,7 +8,6 @@ private let legacyPageToolsRequests: [ChromiumPageToolsRequest] = [
     .op(.copyPageLink, name: "address"), .op(.copyPageLink, name: "markdown"), .op(.copyPageLink, name: "quote"), .op(.pasteAndGo),
     .op(.showSiteSettings), .op(.translatePage), .op(.translateSelection),
     .op(.clearSiteData, name: "cookies"), .op(.clearSiteData, name: "cache"),
-    .op(.capture, name: "overlay"), .op(.capture, name: "visible"), .op(.capture, name: "fullPage"), .op(.capture, name: "portrait"),
     .op(.emulateDevice, name: "off"),
     .command(.find), .op(.showDownloads), .command(.history), .command(.reopenClosed), .op(.showArchive),
     .op(.showBoostEditor), .op(.showBoosts),
@@ -36,12 +35,14 @@ func runPageToolsTests(root: URL) {
 
     let privateContext = ChromiumPageToolsContext(url: "https://example.com", isPrivate: true, canTranslatePage: false, canTranslateSelection: false)
     let privateRequests = Set(ChromiumPageToolsLayout.overflow(privateContext).flatMap { $0.flatMap(\.requests) }.map(\.debug))
-    let hidden: [ChromiumPageToolsRequest] = [.op(.showArchive), .op(.showBoosts), .op(.importData), .op(.exportBookmarks), .op(.capture, name: "fullPage"), .command(.reopenClosed), .op(.translatePage)]
-    check(hidden.allSatisfy { !privateRequests.contains($0.debug) }, "a private window omits library, capture, import and unavailable translation")
-    check(ChromiumPageToolsLayout.captureEntries(privateContext).isEmpty, "a private window has no captures")
+    let hidden: [ChromiumPageToolsRequest] = [.op(.showArchive), .op(.showBoosts), .op(.importData), .op(.exportBookmarks), .command(.reopenClosed), .op(.translatePage)]
+    check(hidden.allSatisfy { !privateRequests.contains($0.debug) }, "a private window omits library, import and unavailable translation")
     let noReopen = ChromiumPageToolsLayout.overflow(ChromiumPageToolsContext(url: nil, canReopen: false)).flatMap { $0 }
     check(noReopen.contains { if case .item(let entry) = $0 { return entry.request == .command(.reopenClosed) && !entry.enabled } else { return false } }, "Reopen Closed Tab is dimmed with nothing to reopen")
-    check(ChromiumPageToolsLayout.captureEntries(full).map(\.title) == ["Capture…", "Capture Visible Page", "Capture Full Page", "Capture in Portrait Mode…"], "the Capture menu lists the four captures in order")
+    // Page capture is gone (macOS screenshots replace it): no Capture entry in the popover and no capture sidebar action.
+    let titles = ChromiumPageToolsLayout.overflow(full).flatMap { $0 }.compactMap { node -> String? in if case .item(let entry) = node { return entry.title } else { return nil } }
+    check(!titles.contains { $0.localizedCaseInsensitiveContains("capture") }, "the Page Tools overflow lists no Capture entry")
+    check(ChromiumSidebarAction.Operation(rawValue: "capture") == nil, "the sidebar has no capture action")
 
     // State labels and rows.
     check(ChromiumPageToolsRows.stateLabel("allow") == "Allowed" && ChromiumPageToolsRows.stateLabel("block") == "Blocked" && ChromiumPageToolsRows.stateLabel("deny") == "Blocked"
@@ -58,7 +59,7 @@ func runPageToolsTests(root: URL) {
 
     // Web URL and request identity.
     check(full.webURL?.host == "example.com" && ChromiumPageToolsContext(url: "file:///tmp/x").webURL == nil && ChromiumPageToolsContext(url: "https://").webURL == nil, "only http and https pages with a host can be shared")
-    check(ChromiumPageToolsRequest.op(.capture, name: "visible") != .op(.capture, name: "fullPage"), "requests differ by name")
+    check(ChromiumPageToolsRequest.op(.clearSiteData, name: "cookies") != .op(.clearSiteData, name: "cache"), "requests differ by name")
 
     // Address pill menu.
     check(ChromiumAddressDisplay.fullText(url: "https://www.example.com/a/b?q=1") == "www.example.com/a/b?q=1" && ChromiumAddressDisplay.fullText(url: "https://example.com/") == "example.com"
@@ -66,7 +67,7 @@ func runPageToolsTests(root: URL) {
     let snapshot = ChromiumSidebarSnapshot(pages: [], selected: 0, isPrivate: false)
     let shown = ChromiumAddressMenuPlan(snapshot: snapshot, showsFullURL: true, empty: false)
     check(shown.urlToggleTitle == "Show Domain Only" && ChromiumAddressMenuPlan(snapshot: snapshot, showsFullURL: false, empty: true).urlToggleTitle == "Show Full URL", "the URL toggle names its next state")
-    check(shown.toolbarTitle == "Hide Toolbar" && !shown.hasAddress && !shown.offersCapture, "the toolbar toggle and address and capture availability follow the snapshot")
+    check(shown.toolbarTitle == "Hide Toolbar" && !shown.hasAddress, "the toolbar toggle and address availability follow the snapshot")
 
     // Snapshot data the popover reads: permissions, Developer Tools, extensions.
     let json = #"{"pages":[{"id":1,"title":"A","displayHost":"a.example","url":"https://a.example/","loading":false,"canSave":true}],"selected":1,"isPrivate":false,"sitePermissions":{"origin":"https://a.example","camera":"block","microphone":"ask","notifications":"allow","geolocation":"block"},"developerToolsOpen":true,"extensions":[{"id":"u","name":"Unpinned","title":"","enabled":true,"pinned":false},{"id":"p","name":"Pinned","title":"","enabled":true,"pinned":true}]}"#

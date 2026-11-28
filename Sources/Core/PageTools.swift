@@ -1,15 +1,13 @@
 import Foundation
 
 enum PageTool: String, CaseIterable {
-    case printPage, savePDF, saveArchive, captureViewport, captureLibrary, renderedSource
+    case printPage, savePDF, saveArchive, renderedSource
 
     var title: String {
         switch self {
         case .printPage: return "Print Page…"
         case .savePDF: return "Save Page as PDF…"
         case .saveArchive: return "Save Web Archive…"
-        case .captureLibrary: return "Capture Page to Media Library"
-        case .captureViewport: return "Capture Visible Page…"
         case .renderedSource: return "View Rendered Source"
         }
     }

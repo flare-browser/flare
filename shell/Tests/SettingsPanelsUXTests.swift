@@ -129,12 +129,6 @@ func runSettingsPanelsUXTests() {
     check(!transfer.contains("withAnimation {") && transfer.contains("accessibilityReduceMotion"), "auto-scroll respects Reduce Motion")
     check(!transfer.contains("\"Selected\""), "the source button is not a disabled 'Selected' label")
 
-    let capture = settingsPanelsSource("shell/ChromiumCapture.swift")
-    check(capture.contains("override var canBecomeKey: Bool { true }") && capture.contains("didBecomeKeyNotification"), "the capture card can take focus and pauses while it has it")
-    check(capture.contains("isVoiceOverEnabled"), "the card does not time out under VoiceOver")
-    check(!capture.contains(".checkbox") && !capture.contains(".controlSize(.small)") && !capture.contains(".menuStyle(.borderlessButton)"), "/the card uses kit controls at kit sizes")
-    check(capture.contains("model.inform(") && capture.contains("model.toasts.show(\"Saved\")"), "Copy and Save say what they did")
-
     let little = settingsPanelsSource("shell/QuickWindow.mm")
     check(!little.contains("NSFocusRingTypeNone") && little.contains("addressProblem"), "/the launcher keeps its focus ring and explains a bad address")
     check(little.contains("self.titleLabel.toolTip") && little.contains("self.hostLabel.toolTip"), "the truncated labels carry tooltips")

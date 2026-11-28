@@ -1583,7 +1583,7 @@ do {
     runExtensionCommandTests { commandsBridge.request($0, commandsWindow, $1) }
 }
 MainActor.assumeIsolated { runExtensionCommandModelTests() }
-MainActor.assumeIsolated { runChromiumTranslationTests(); runCaptureTests(root: root); runChromiumFaviconTests(root: root); runClipboardActionsTests(); runWorkspaceSwipeSeamTests(); runWorkspaceSwipeRegionTests(); workspaceAppearanceTests() }
+MainActor.assumeIsolated { runChromiumTranslationTests(); runChromiumFaviconTests(root: root); runClipboardActionsTests(); runWorkspaceSwipeSeamTests(); runWorkspaceSwipeRegionTests(); workspaceAppearanceTests() }
 MainActor.assumeIsolated { runTabIconAndQuoteTests() }
 // UI test files, one per area.
 MainActor.assumeIsolated { runSidebarTests(root: root); runBridgeTests(root: root); runThemePickerTests(root: root); runLibraryTests(root: root); runSettingsTests(root: root); runPageToolsTests(root: root); runCreateSpaceTests(); runThemeLivePreviewTests() }
@@ -1593,7 +1593,7 @@ MainActor.assumeIsolated { runTopStripTests() }
 MainActor.assumeIsolated { runArchiveRestoreTests() }
 MainActor.assumeIsolated { runPanelKitTests() }
 MainActor.assumeIsolated { runPanelConversionTests() }
-MainActor.assumeIsolated { runPanelCaptureTranslateTests() }
+MainActor.assumeIsolated { runPanelSharedRulesTests() }
 MainActor.assumeIsolated { runThemeDesignerPanelTests() }
 MainActor.assumeIsolated { runSettingsWindowFrameTests() }
 MainActor.assumeIsolated { runSplitStripAddressTests() }

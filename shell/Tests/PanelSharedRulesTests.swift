@@ -2,11 +2,11 @@ import AppKit
 import Foundation
 import SwiftUI
 
-// Kit conversions (Translate, Ask on Page, Link Summary, Portrait capture, capture card, Site Style editor, theme picker).
+// Kit conversions (Translate, Ask on Page, Link Summary, Site Style editor, theme picker).
 // Windowless: the pure rules they share. Window chrome and first-click were checked by reading only.
 
 @MainActor
-func runPanelCaptureTranslateTests() {
+func runPanelSharedRulesTests() {
     // The active Space's theme is read fresh when a panel opens, not taken from an earlier key window.
     let saved = PanelSpaceTheme.provider
     let first = WorkspaceTheme(points: [ThemeColorPoint(id: UUID(), x: 0.5, y: 0.5, hex: "#3B82F6")])

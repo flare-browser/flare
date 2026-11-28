@@ -3064,7 +3064,7 @@ public func flareLayoutBoostEditorForTest(_ action: UnsafePointer<CChar>?) -> Un
     }
 }
 
-/// Tells the Media Library, Downloads and captures which data root they use, and makes panels follow the active Space's theme.
+/// Tells the Media Library and Downloads which data root they use, and makes panels follow the active Space's theme.
 @_cdecl("FlareLayoutSetMediaDirectory")
 public func flareLayoutSetMediaDirectory(_ handle: UnsafeMutableRawPointer?) {
     guard Thread.isMainThread, let handle else { return }
@@ -3074,39 +3074,6 @@ public func flareLayoutSetMediaDirectory(_ handle: UnsafeMutableRawPointer?) {
         // Panels follow the active Space's theme and accent (PanelKit.swift), not the system accent.
         PanelSpaceTheme.provider = { [weak owner] in owner?.activeTheme }
     }
-}
-
-/// Delivers a finished `Page.captureScreenshot` result to the named destinations (comma separated: "clipboard", "media",
-/// "card", "file"; `path` is the absolute file for "file"). The reply is JSON describing what was done; the caller frees it
-/// with FlareLayoutFreeString.
-@_cdecl("FlareLayoutCaptureDeliver")
-public func flareLayoutCaptureDeliver(_ handle: UnsafeMutableRawPointer?, _ parent: UnsafeMutableRawPointer?, _ bytes: UnsafePointer<UInt8>?, _ count: Int,
-                                    _ title: UnsafePointer<CChar>?, _ url: UnsafePointer<CChar>?, _ destinations: UnsafePointer<CChar>?,
-                                    _ path: UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? {
-    guard Thread.isMainThread, let handle, let bytes, count > 0, let destinations else { return nil }
-    let owner = Unmanaged<ChromiumLayoutConnection>.fromOpaque(handle).takeUnretainedValue().owner
-    let window = parent.map { Unmanaged<NSWindow>.fromOpaque($0).takeUnretainedValue() }
-    return MainActor.assumeIsolated {
-        let delivery = ChromiumCapture.deliver(result: Data(bytes: bytes, count: count), title: title.map { String(cString: $0) } ?? "",
-                                               sourceURL: url.map { String(cString: $0) }, destinations: ChromiumCaptureDestinations(names: String(cString: destinations)),
-                                               path: path.map { String(cString: $0) }, directory: owner.directory, parent: window)
-        return strdup(delivery.json)
-    }
-}
-
-/// Opens the portrait capture panel. `capture` asks native code for a picture of the front page; it answers with
-/// `FlareLayoutPortraitDeliver` and the same token.
-@_cdecl("FlareLayoutShowPortrait")
-public func flareLayoutShowPortrait(_ handle: UnsafeMutableRawPointer?, _ parent: UnsafeMutableRawPointer?, _ title: UnsafePointer<CChar>?,
-                                  _ url: UnsafePointer<CChar>?, _ capture: FlarePortraitCaptureCallback?) -> Bool {
-    guard Thread.isMainThread, let handle, let capture else { return false }
-    let owner = Unmanaged<ChromiumLayoutConnection>.fromOpaque(handle).takeUnretainedValue().owner
-    let window = parent.map { Unmanaged<NSWindow>.fromOpaque($0).takeUnretainedValue() }
-    MainActor.assumeIsolated {
-        ChromiumPortraitPanel.show(directory: owner.directory, title: title.map { String(cString: $0) } ?? "", sourceURL: url.map { String(cString: $0) },
-                                   parent: window) { capture($0) }
-    }
-    return true
 }
 
 public typealias FlareAssistantCaptureCallback = @convention(c) (UInt64) -> Void

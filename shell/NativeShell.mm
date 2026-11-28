@@ -2978,13 +2978,6 @@ static void HandleSwiftSidebarAction(const char* request, void* context) {
     }
   }
   else if ([operation isEqual:@"find"]) [shell findRequest:action];
-  else if ([operation isEqual:@"capture"]) {
-    NSString* mode = action[@"name"];
-    if (![mode isKindOfClass:NSString.class] || shell.isPrivateWindow || !FlareNativeCapture([shell selectedBrowser], mode.UTF8String)) {
-      shell.workspaceProblem = @"Open a page to capture it.";
-      [shell refresh];
-    }
-  }
   else if ([operation isEqual:@"emulateDevice"]) {
     NSString* name = action[@"name"];
     if (![name isKindOfClass:NSString.class] || !FlareNativeEmulateDevice([shell selectedBrowser], name.UTF8String)) {
@@ -3337,7 +3330,7 @@ void FlareNativeRunTestCommand(const char* command) {
     if (bitmap && path.isAbsolutePath) {
       [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
       NSData* png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-      if (![png writeToFile:path atomically:YES]) fprintf(stderr,"Flare: sidebar capture failed\n");
+      if (![png writeToFile:path atomically:YES]) fprintf(stderr,"Flare: sidebar snapshot failed\n");
     }
   }
   if ([input hasPrefix:@"ui-swipe "] && shell.swiftSidebar) {
@@ -3406,7 +3399,6 @@ void FlareNativeShutdown() {
   if (layoutConnection) FlareLayoutSetSiteSync(layoutConnection, nullptr);
   FlareLayoutCloseBoostPanels();
   FlareDevToolsShutdown();
-  FlareLayoutCloseCapturePanels();
   FlareLayoutCloseShortcuts();
   FlareLayoutCloseTransfers();
   FlareLayoutCloseLibraryPanels();
@@ -5531,7 +5523,7 @@ bool FlareNativeClearSiteData(CefRefPtr<CefBrowser> browser, const char* kind) {
   });
   return true;
 }
-// Page capture and device emulation (DevTools). Messages and failures show in the page's own window.
+// Device emulation (DevTools). Messages and failures show in the page's own window.
 namespace {
 FlareDevToolsFeedback FeedbackFor(CefRefPtr<CefBrowser> browser) {
   return ^(NSString* message, bool failed) {
@@ -5543,20 +5535,6 @@ FlareDevToolsFeedback FeedbackFor(CefRefPtr<CefBrowser> browser) {
 bool CanDevTools(CefRefPtr<CefBrowser> browser) {
   return layoutConnection && browser && browser->IsValid() && !browser->IsPopup() && browser->GetMainFrame();
 }
-}
-// mode: "overlay" (the selection overlay), "visible", "fullPage" or "portrait".
-bool FlareNativeCapture(CefRefPtr<CefBrowser> browser, const char* mode) {
-  if (!CanDevTools(browser) || !mode) return false;
-  NSString* profile = [FindShell(browser) profileID];
-  if (!strcmp(mode, "overlay")) return FlareDevToolsStartOverlay(browser, profile, layoutConnection, FeedbackFor(browser));
-  if (!strcmp(mode, "portrait")) return FlareDevToolsShowPortrait(browser, layoutConnection, FeedbackFor(browser));
-  if (strcmp(mode, "visible") && strcmp(mode, "fullPage")) return false;
-  return FlareDevToolsCapture(browser, @(mode), nil, @"clipboard,media,card", nil, profile, layoutConnection, FeedbackFor(browser));
-}
-bool FlareNativeCaptureForTest(CefRefPtr<CefBrowser> browser, const char* kind, const double* region, const char* destinations, const char* path) {
-  if (!CanDevTools(browser)) return false;
-  NSArray<NSNumber*>* rect = region ? @[@(region[0]), @(region[1]), @(region[2]), @(region[3])] : nil;
-  return FlareDevToolsCapture(browser, @(kind), rect, @(destinations), path && *path ? @(path) : nil, [FindShell(browser) profileID], layoutConnection, FeedbackFor(browser));
 }
 bool FlareNativeEmulateDevice(CefRefPtr<CefBrowser> browser, const char* name) {
   if (!CanDevTools(browser) || !name) return false;

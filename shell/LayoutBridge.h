@@ -124,24 +124,10 @@ void FlareLayoutSetMediaDirectory(void* connection);
 // normal Import Space card for it. Main thread only; false when `path` is not a Space file.
 bool FlareLayoutIsSpaceFile(const char* path);
 bool FlareLayoutImportSpaceFile(const char* path);
-// Page capture. CapturePlan: JSON in ("kind", "region", "width", "zoom", "deviceScale", "layout"), JSON out with the
-// Page.captureScreenshot "params" string and the expected picture size. CaptureDeliver sends a Page.captureScreenshot
-// result to the named destinations (comma separated "clipboard", "media", "card", "file") and answers with JSON.
-// Free every returned string with FlareLayoutFreeString. Main thread.
-char* FlareLayoutCapturePlan(const char* request);
-char* FlareLayoutCaptureDeliver(void* connection, void* parent, const uint8_t* result, intptr_t count, const char* title,
-                              const char* url, const char* destinations, const char* path);
-// Portrait capture panel: capture(token) asks native code for a picture; FlareLayoutPortraitDeliver answers it.
-bool FlareLayoutShowPortrait(void* connection, void* parent, const char* title, const char* url, void (*capture)(uint64_t token));
-void FlareLayoutPortraitDeliver(uint64_t token, const uint8_t* result, intptr_t count, const char* error);
-void FlareLayoutCloseCapturePanels(void);
 // Emulation parameters (JSON strings) for a device preset name; {"ok":false} for "off" or an unknown name.
 char* FlareLayoutDevicePlan(const char* name);
-// Runtime checks: a private pasteboard for captures, state as JSON ("clipboard", "portrait", "card"), portrait controls.
-void FlareLayoutCaptureTestPasteboard(const char* name);
+// Runtime checks: a private pasteboard for the clipboard checks.
 void FlareLayoutClipboardTestPasteboard(const char* name);
-char* FlareLayoutCaptureTestState(const char* what);
-bool FlareLayoutCaptureTestPortrait(const char* action, double value);
 // Ask on Page and link summaries. False when the Powerup is off (or, for a link, when it is not a public web page).
 bool FlareLayoutShowAssistant(void* connection, void (*capture)(uint64_t token));
 void FlareLayoutAssistantDeliver(uint64_t token, const char* title, const char* url, const char* text);

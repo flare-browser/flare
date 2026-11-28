@@ -36,7 +36,7 @@ struct ChromiumPageToolsContext: Equatable {
     static var platformTranslatePage: Bool { if #available(macOS 15.0, *) { return true } else { return false } }
     static var platformTranslateSelection: Bool { if #available(macOS 14.4, *) { return true } else { return false } }
 
-    /// Saved-layout features (Site Styles, Archive, import and export, capture) are for ordinary windows with a layout.
+    /// Saved-layout features (Site Styles, Archive, import and export) are for ordinary windows with a layout.
     var offersLibrary: Bool { !isPrivate && hasLayout }
     /// Site Styles restyle a website, so they need one: an empty window or a blank or internal page has nothing to style.
     var stylesSite: Bool { offersLibrary && webURL != nil }
@@ -80,14 +80,6 @@ enum ChromiumPageToolsLayout {
 
     private static func item(_ title: String, _ symbol: String, _ request: ChromiumPageToolsRequest, enabled: Bool = true) -> ChromiumPageToolsNode {
         .item(ChromiumPageToolsEntry(title: title, symbol: symbol, request: request, enabled: enabled))
-    }
-
-    /// The captures of the Capture tile's menu, in order.
-    static func captureEntries(_ context: ChromiumPageToolsContext) -> [ChromiumPageToolsEntry] {
-        guard context.offersLibrary else { return [] }
-        return [("Capture…", "overlay"), ("Capture Visible Page", "visible"), ("Capture Full Page", "fullPage"), ("Capture in Portrait Mode…", "portrait")].map {
-            ChromiumPageToolsEntry(title: $0.0, symbol: "camera", request: .op(.capture, name: $0.1))
-        }
     }
 
     /// Emulate Device: Off, then each device.
@@ -157,7 +149,6 @@ enum ChromiumPageToolsLayout {
     static func directRequests(_ context: ChromiumPageToolsContext) -> [ChromiumPageToolsRequest] {
         var requests: [ChromiumPageToolsRequest] = [.command(.find), .command(.webStore), .op(.showSiteSettings), .command(.developer)]
         if context.offersLibrary { requests.append(.op(.showBoostEditor)) }
-        requests += captureEntries(context).map(\.request)
         return requests
     }
 }
@@ -519,7 +510,6 @@ private struct ChromiumPageToolsActions: View {
     private func glyph(_ symbol: String) -> some View { Image(systemName: symbol).font(.system(size: 17, weight: .regular)).foregroundStyle(Color.primary.opacity(0.9)) }
     private func tile(_ symbol: String, enabled: Bool = true) -> some View { ChromiumToolTile(height: 48, enabled: enabled, label: glyph(symbol)) }
     var body: some View {
-        let captures = ChromiumPageToolsLayout.captureEntries(context)
         HStack(spacing: 8) {
             if let url = context.webURL {
                 ShareLink(item: url) { tile("square.and.arrow.up") }
@@ -531,11 +521,6 @@ private struct ChromiumPageToolsActions: View {
                 .buttonStyle(.plain).disabled(!context.stylesSite).flareFocusRing(radius: 10)
                 .help(context.stylesSite ? "Style this site" : "Site Style (open a web page first)")
                 .accessibilityLabel(context.stylesSite ? "Site Style" : "Site Style, unavailable")
-            Menu {
-                ForEach(captures) { entry in Button(entry.title) { run(entry.request) } }
-            } label: { tile("camera", enabled: !captures.isEmpty) }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).disabled(captures.isEmpty)
-                .flareFocusRing(radius: 10).help("Capture").accessibilityLabel("Capture")
             Button { run(.command(.find)) } label: { tile("text.magnifyingglass") }
                 .buttonStyle(.plain).flareFocusRing(radius: 10).help("Find in page").accessibilityLabel("Find in Page")
         }

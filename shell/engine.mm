@@ -490,8 +490,7 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
   if (FlarePanelFinderPerform(NSApp.keyWindow, "selection")) return;
   if (client) FlareNativeFind(client->FrontBrowser(), "selection");
 }
-// Capture items carry their mode ("overlay", "visible", "fullPage", "portrait"); device items a preset name or "off".
-- (void)capturePage:(NSMenuItem*)sender { if (client) FlareNativeCapture(client->FrontBrowser(), [sender.representedObject UTF8String]); }
+// Device items carry a preset name or "off".
 - (void)emulateDevice:(NSMenuItem*)sender { if (client) FlareNativeEmulateDevice(client->FrontBrowser(), [sender.representedObject UTF8String]); }
 - (void)askOnPage:(id)sender { if (client) FlareNativeShowAssistant(client->FrontBrowser()); }
 // Powerups menu items carry their setting name.
@@ -533,7 +532,6 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
   if (item.action == @selector(showLibrary:)) return FlareNativeBoostsAvailable();
   if (item.action == @selector(useSelectionForFind:)) return FlarePanelFinderForWindow(NSApp.keyWindow) != nil || (browser && FlareNativeHasSidebar(browser));
   if (item.action == @selector(clearCookiesAndReload:) || item.action == @selector(clearCacheAndReload:)) return FlareNativeBoostsAvailable() && browser;
-  if (item.action == @selector(capturePage:)) return FlareNativeBoostsAvailable() && browser;
   if (item.action == @selector(emulateDevice:)) {
     const std::string current = FlareNativeEmulationName(browser);
     const char* name = [item.representedObject UTF8String];
@@ -722,13 +720,6 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
   NSMenu* tools = [[NSMenu alloc] initWithTitle:@"Tools"];
   toolsParent.submenu = tools;
   if (sidebar) {
-    // The WebKit app's default is ⇧⌘2 for Capture.
-    NSMenuItem* capture = [tools addItemWithTitle:@"Capture…" action:@selector(capturePage:) keyEquivalent:@"2"];
-    capture.keyEquivalentModifierMask = shift; capture.target = self; capture.representedObject = @"overlay";
-    for (NSArray* entry in @[@[@"Capture Visible Page", @"visible"], @[@"Capture Full Page", @"fullPage"], @[@"Capture in Portrait Mode…", @"portrait"]]) {
-      NSMenuItem* item = [tools addItemWithTitle:entry[0] action:@selector(capturePage:) keyEquivalent:@""];
-      item.target = self; item.representedObject = entry[1];
-    }
     NSMenuItem* deviceItem = [tools addItemWithTitle:@"Emulate Device" action:nil keyEquivalent:@""];
     NSMenu* devices = [[NSMenu alloc] initWithTitle:@"Emulate Device"];
     for (NSArray* entry in @[@[@"Off", @"off"], @[@"Phone", @"phone"], @[@"Large Phone", @"largePhone"], @[@"Tablet", @"tablet"], @[@"Small Laptop", @"laptop"]]) {
@@ -1125,63 +1116,9 @@ int main(int argc, char* argv[]) {
             fprintf(stdout, "FLARE_LAYOUT {\"ok\":%s,\"find\":%s}\n", taken && !state.empty() ? "true" : "false", state.empty() ? "null" : state.c_str());
             fflush(stdout);
           }
-          // Capture and emulation checks. Captures go to a private pasteboard, never the user's clipboard.
-          else if ([command hasPrefix:@"capture-pasteboard "]) {
-            FlareLayoutCaptureTestPasteboard([command substringFromIndex:19].UTF8String);
-            FlareNativeRunTestCommand("status");
-          }
+          // Clipboard and emulation checks. The clipboard checks use a private pasteboard, never the user's clipboard.
           else if ([command hasPrefix:@"clipboard-pasteboard "]) {
             FlareLayoutClipboardTestPasteboard([command substringFromIndex:21].UTF8String);
-            FlareNativeRunTestCommand("status");
-          }
-          else if ([command hasPrefix:@"capture "]) {
-            NSDictionary* request = [NSJSONSerialization JSONObjectWithData:[[command substringFromIndex:8] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-            NSArray* region = request[@"region"];
-            double rect[4] = {0, 0, 0, 0};
-            if (region.count == 4) for (int n = 0; n < 4; n++) rect[n] = [region[n] doubleValue];
-            NSString* kind = request[@"kind"];
-            bool started = [kind isKindOfClass:NSString.class] && client &&
-                FlareNativeCaptureForTest(client->FrontBrowser(), kind.UTF8String, region.count == 4 ? rect : nullptr,
-                                        [request[@"destinations"] UTF8String] ?: "", [request[@"path"] UTF8String]);
-            if (!started) fprintf(stderr, "Flare: capture not started\n");
-            FlareNativeRunTestCommand("status");
-          }
-          else if ([command hasPrefix:@"capture-state "]) {
-            char* state = FlareLayoutCaptureTestState([command substringFromIndex:14].UTF8String);
-            fprintf(stderr, "Flare: capture state %s %s\n", [command substringFromIndex:14].UTF8String, state ?: "{}");
-            if (state) FlareLayoutFreeString(state);
-            FlareNativeRunTestCommand("status");
-          }
-          else if ([command isEqualToString:@"capture-geometry"]) {
-            fprintf(stderr, "Flare: capture geometry %s\n", client ? FlareDevToolsPageGeometry(client->FrontBrowser()).UTF8String : "none");
-            FlareNativeRunTestCommand("status");
-          }
-          else if ([command isEqualToString:@"capture-overlay"]) {
-            fprintf(stderr, "Flare: capture overlay %s\n", client && FlareNativeCapture(client->FrontBrowser(), "overlay") ? "started" : "refused");
-            FlareNativeRunTestCommand("status");
-          }
-          else if ([command hasPrefix:@"capture-overlay-drag "]) {
-            NSArray<NSString*>* v = [[command substringFromIndex:21] componentsSeparatedByString:@" "];
-            fprintf(stderr, "Flare: capture overlay drag %s\n",
-                    v.count == 4 && FlareDevToolsOverlayDragForTest(v[0].doubleValue, v[1].doubleValue, v[2].doubleValue, v[3].doubleValue) ? "sent" : "refused");
-            FlareNativeRunTestCommand("status");
-          }
-          else if ([command isEqualToString:@"capture-overlay-close"]) {
-            FlareDevToolsCloseOverlay();
-            fprintf(stderr, "Flare: capture overlay %s\n", FlareDevToolsOverlayOpen() ? "open" : "closed");
-            FlareNativeRunTestCommand("status");
-          }
-          else if ([command isEqualToString:@"capture-panels-close"]) {
-            FlareLayoutCloseCapturePanels();
-            FlareNativeRunTestCommand("status");
-          }
-          else if ([command isEqualToString:@"capture-portrait"]) {
-            fprintf(stderr, "Flare: portrait panel %s\n", client && FlareNativeCapture(client->FrontBrowser(), "portrait") ? "started" : "refused");
-            FlareNativeRunTestCommand("status");
-          }
-          else if ([command hasPrefix:@"portrait-control "]) {
-            NSArray<NSString*>* v = [[command substringFromIndex:17] componentsSeparatedByString:@" "];
-            fprintf(stderr, "Flare: portrait control %s\n", v.count >= 1 && FlareLayoutCaptureTestPortrait(v[0].UTF8String, v.count > 1 ? v[1].doubleValue : 0) ? "ok" : "refused");
             FlareNativeRunTestCommand("status");
           }
           else if ([command hasPrefix:@"emulate "]) {

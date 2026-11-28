@@ -70,7 +70,7 @@ struct ChromiumSidebarSnapshot: Decodable, Equatable {
 
 struct ChromiumSidebarAction: Codable {
     enum Operation: String, Codable {
-        case select, close, new, toggle, command, unload, importData, exportBookmarks, showArchive, showDownloads, showBoosts, showBoostEditor, installStoreItem, clearSiteData, capture, emulateDevice, showSiteSettings, translatePage, translateSelection
+        case select, close, new, toggle, command, unload, importData, exportBookmarks, showArchive, showDownloads, showBoosts, showBoostEditor, installStoreItem, clearSiteData, emulateDevice, showSiteSettings, translatePage, translateSelection
         case mediaToggle, mediaMute, mediaPip, mediaClose
         case selectPage, closePage, pinPage, favoritePage, unpinPage, unfavoritePage, movePage, reorderPage, placePage, splitPage, splitFromSpace, separateSplit
         case selectWorkspace, createWorkspace, renameWorkspace, deleteWorkspace, dismissProblem, toggleFolder, editWorkspaceTheme, setWorkspaceGlyph, moveWorkspace
@@ -2945,8 +2945,6 @@ public func flareSidebarPerformAction(_ view: UnsafeMutableRawPointer?, _ bytes:
     case .toggleSplitExpansion:
         guard !host.model.snapshot.isPrivate, host.model.snapshot.workspaceLayout?.hasSplit == true else { return false }
     case .clearSiteData: guard let kind = action.name, ["cookies","cache"].contains(kind) else { return false }
-    case .capture:
-        guard !host.model.snapshot.isPrivate, let mode = action.name, ["overlay","visible","fullPage","portrait"].contains(mode) else { return false }
     case .emulateDevice:
         guard let device = action.name, device == "off" || DeviceEmulation.profile(named: device) != nil else { return false }
     case .copyPageLink: guard let format = action.name, ["address","markdown","quote"].contains(format) else { return false }

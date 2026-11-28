@@ -42,7 +42,6 @@ struct MediaLibraryView: View {
                 ProgressView().controlSize(.small)
                 LibraryPillButton(title: "Cancel Import") { model.cancelImport() }
             }
-            Text("Captures saved to Library appear here too.").font(.system(size: 11.5)).foregroundStyle(Color.primary.opacity(0.6))
             Spacer(minLength: 0)
         }
     }
@@ -175,8 +174,8 @@ private struct MediaEmptyState: View {
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: "photo.on.rectangle").font(.system(size: 34, weight: .light)).foregroundStyle(Color.primary.opacity(0.55))
-            Text("Your captures and media").font(.system(size: 16, weight: .semibold))
-            Text("Import an image, PDF or local video, or use File ▸ Capture Page to Media Library.")
+            Text("Your media").font(.system(size: 16, weight: .semibold))
+            Text("Import an image, PDF or local video.")
                 .font(.system(size: 12.5)).foregroundStyle(Color.primary.opacity(0.6)).multilineTextAlignment(.center)
             LibraryPillButton(title: "Import Media…", prominent: true, action: importFiles).padding(.top, 4)
         }.frame(maxWidth: .infinity).padding(40)
