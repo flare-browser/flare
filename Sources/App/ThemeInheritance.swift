@@ -10,7 +10,7 @@ extension ChromeTheme {
         case .dusk: return [.indigo, .purple]
         case .ocean: return [.blue, .cyan]
         case .forest: return [.green, .teal]
-        case .sunset: return [WorkspaceTheme.color("#8C7580"), WorkspaceTheme.color("#645461")]
+        case .sunset: return [WorkspaceTheme.color("#D4532C"), WorkspaceTheme.color("#8E2A16")] // Flare ember: matches the site's #c43d1b
         case .graphite: return [.gray, .black]
         }
     }
