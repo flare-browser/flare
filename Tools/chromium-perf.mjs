@@ -95,10 +95,15 @@ function family(rootPid) {
   const children = new Map();
   for (const [pid, ppid, rss] of table) { if (!children.has(ppid)) children.set(ppid, []); children.get(ppid).push([pid, rss]); }
   let processes = 0, kilobytes = 0;
-  const walk = (pid, rss) => { processes++; kilobytes += rss; for (const [child, childRss] of children.get(pid) ?? []) walk(child, childRss); };
+  const pids = [];
+  const walk = (pid, rss) => { processes++; kilobytes += rss; pids.push(pid); for (const [child, childRss] of children.get(pid) ?? []) walk(child, childRss); };
   const self = table.find(row => row[0] === rootPid);
   if (self) walk(self[0], self[2]);
-  return { processes, megabytes: Math.round(kilobytes / 1024) };
+  // Physical footprint (what Activity Monitor shows): counts IOSurfaces and compressed pages, and shared pages once.
+  const footprints = pids.length ? [...spawnSync('footprint', [...pids.flatMap(pid => ['-p', String(pid)]), '--format', 'bytes'], { encoding: 'utf8' }).stdout
+    .matchAll(/^\s*phys_footprint:\s+(\d+)/gm)].map(match => +match[1]) : [];
+  const mb = bytes => Math.round(bytes / 2 ** 20);
+  return { processes, megabytes: Math.round(kilobytes / 1024), footprintMB: mb(footprints.reduce((a, b) => a + b, 0)), browserFootprintMB: mb(footprints[0] ?? 0) };
 }
 const stats = values => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -317,7 +322,7 @@ try {
     unloading: { loadedBefore: loadedBefore.length, unloaded: Number(swept[1]), loadedAfter,
       definition: policyIdleSeconds === null ? 'one forced idle sweep with the idle time set to zero'
         : `one default-policy sweep after ${policyIdleSeconds} seconds idle` },
-    memory: steps.map(step => ({ ...step, definition: 'resident size summed over the app and its descendants; shared pages can be counted in multiple processes' })),
+    memory: steps.map(step => ({ ...step, definition: 'megabytes: resident size summed over the app and its descendants (shared pages can be counted in multiple processes); footprintMB: physical footprint summed the same way; browserFootprintMB: the app process alone' })),
     tabsAtEnd: finalStatus?.ids?.length,
     workload,
   };
@@ -339,7 +344,7 @@ console.log(cell(`Open ${tabCount} tabs, wall clock`, 46) + `${result.openTabs.w
 console.log(cell('  per tab (median / p95 / max)', 46) + `${result.openTabs.perTab.medianMs} / ${result.openTabs.perTab.p95Ms} / ${result.openTabs.perTab.maxMs} ms`);
 console.log(cell('Sidebar select tab (median / p95 / max)', 46) + `${result.sidebarActions.selectTab.medianMs} / ${result.sidebarActions.selectTab.p95Ms} / ${result.sidebarActions.selectTab.maxMs} ms (n=${result.sidebarActions.selectTab.count})`);
 console.log(cell('Sidebar switch Space (median / p95 / max)', 46) + `${result.sidebarActions.switchSpace.medianMs} / ${result.sidebarActions.switchSpace.p95Ms} / ${result.sidebarActions.switchSpace.maxMs} ms (n=${result.sidebarActions.switchSpace.count})`);
-for (const step of result.memory) console.log(cell(`Memory ${step.step}`, 46) + `${step.megabytes} MB in ${step.processes} processes`);
+for (const step of result.memory) console.log(cell(`Memory ${step.step}`, 46) + `${step.megabytes} MB in ${step.processes} processes; footprint ${step.footprintMB} MB (browser ${step.browserFootprintMB} MB)`);
 await fs.mkdir(path.join(project, 'build'), { recursive: true });
 for (const [name, w] of Object.entries(result.workload)) {
   if (w.skipped) { console.log(cell(`Workload ${name}`, 46) + `skipped: ${w.skipped}`); continue; }

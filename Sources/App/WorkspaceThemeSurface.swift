@@ -32,7 +32,7 @@ extension View {
 
 /// The one renderer for a workspace theme: an effective base, a color field anchored at the theme's points, and an
 /// optional texture. The app window and the theme designer both draw this view, so previews cannot drift from the app.
-/// It is deterministic: every layer is a bounded Canvas that redraws only when the theme or its size changes.
+/// It is deterministic: every layer redraws only when the theme or its size changes.
 struct WorkspaceThemeSurface: View {
     let theme: WorkspaceTheme
     @Environment(\.colorScheme) private var inheritedScheme
@@ -82,26 +82,73 @@ private struct ThemeGlassMaterial: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) { apply(view) }
 }
 
-/// Soft glows centred on each point. Solid draws the first point as a flat wash.
-private struct ThemeFieldLayer: View {
+/// Soft glows centred on each point. Solid draws the first point as a flat wash. Drawn with Core Animation gradient layers,
+/// which the render server draws: a Canvas the size of the window kept a full-window bitmap (16 MB at 2x, twice that while
+/// double-buffered) in Flare's own memory for a few smooth glows.
+private struct ThemeFieldLayer: NSViewRepresentable {
     let theme: WorkspaceTheme
-    var body: some View {
-        let alpha = min(0.95, theme.intensity * 1.25)
-        let anchors: [(color: Color, x: Double, y: Double)] = theme.points.compactMap { point in
-            WorkspaceTheme.rgb(point.hex).map { (Color(red: $0.r, green: $0.g, blue: $0.b), point.x, point.y) }
+    func makeNSView(context: Context) -> ThemeFieldView { ThemeFieldView() }
+    func updateNSView(_ view: ThemeFieldView, context: Context) { view.field = ThemeField(theme: theme) }
+}
+
+/// The colours and centres the field draws, compared so an unchanged theme doesn't touch the layers.
+struct ThemeField: Equatable {
+    struct Anchor: Equatable { var r, g, b, x, y: Double }
+    var alpha: Double
+    var solid: Bool
+    var anchors: [Anchor]
+    init(theme: WorkspaceTheme) {
+        alpha = min(0.95, theme.intensity * 1.25)
+        solid = theme.finish == .solid
+        anchors = theme.points.compactMap { point in WorkspaceTheme.rgb(point.hex).map { Anchor(r: $0.r, g: $0.g, b: $0.b, x: point.x, y: point.y) } }
+    }
+}
+
+final class ThemeFieldView: NSView {
+    var field: ThemeField? { didSet { if field != oldValue { needsLayout = true } } }
+    private var glows: [CAGradientLayer] = []
+    private static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        guard let layer else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        let size = bounds.size
+        let lead = field?.anchors.first
+        guard let field, field.alpha > 0, size.width > 1, size.height > 1, lead != nil else {
+            layer.backgroundColor = nil; glows.forEach { $0.isHidden = true }; return
         }
-        let solid = theme.finish == .solid
-        Canvas { context, size in
-            guard alpha > 0, size.width > 1, size.height > 1, let lead = anchors.first else { return }
-            let bounds = Path(CGRect(origin: .zero, size: size))
-            if solid { context.fill(bounds, with: .color(lead.color.opacity(alpha))); return }
-            let radius = 0.8 * max(size.width, size.height)
-            for anchor in anchors {
-                let glow = Gradient(stops: [.init(color: anchor.color.opacity(alpha), location: 0),
-                                            .init(color: anchor.color.opacity(alpha * 0.45), location: 0.5),
-                                            .init(color: anchor.color.opacity(0), location: 1)])
-                context.fill(bounds, with: .radialGradient(glow, center: CGPoint(x: anchor.x * size.width, y: anchor.y * size.height), startRadius: 0, endRadius: radius))
-            }
+        func color(_ a: ThemeField.Anchor, _ alpha: Double) -> CGColor { CGColor(colorSpace: Self.sRGB, components: [a.r, a.g, a.b, alpha])! }
+        if field.solid {
+            layer.backgroundColor = color(lead!, field.alpha); glows.forEach { $0.isHidden = true }; return
+        }
+        layer.backgroundColor = nil
+        while glows.count < field.anchors.count {
+            let glow = CAGradientLayer()
+            glow.type = .radial
+            glow.locations = [0, 0.5, 1]
+            layer.addSublayer(glow); glows.append(glow)
+        }
+        let radius = 0.8 * max(size.width, size.height)
+        for (index, glow) in glows.enumerated() {
+            guard index < field.anchors.count else { glow.isHidden = true; continue }
+            let a = field.anchors[index]
+            glow.isHidden = false
+            glow.frame = CGRect(origin: .zero, size: size)
+            glow.colors = [color(a, field.alpha), color(a, field.alpha * 0.45), color(a, 0)]
+            // A radial layer's end point sets the radius along each axis in unit coordinates; this keeps the glow round.
+            // The layer isn't flipped, so y counts from the bottom.
+            let cy = 1 - a.y
+            glow.startPoint = CGPoint(x: a.x, y: cy)
+            glow.endPoint = CGPoint(x: a.x + radius / size.width, y: cy + radius / size.height)
         }
     }
 }
