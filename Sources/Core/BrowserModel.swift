@@ -554,7 +554,10 @@ struct BrowserModel: Codable, Equatable {
     /// switch or a title change leaves it alone), its entries keep their checked addresses and titles and only their
     /// identities are checked again: the Archive holds up to 10,000 entries, and re-parsing every address on each change
     /// was most of the cost of a tab switch.
-    func sanitized(cleanArchive: [ArchivedTab]?) -> BrowserModel {
+    ///
+    /// `cleanWorkspaces` are Spaces this function already returned, in the same way: a Space still equal to one of them (every
+    /// Space but the one a title or address change touched) keeps its checked fields, and only its identities are checked again.
+    func sanitized(cleanArchive: [ArchivedTab]?, cleanWorkspaces: [Workspace]? = nil) -> BrowserModel {
         var workspaceIDs = Set<UUID>()
         var tabIDs = Set<UUID>()
         func unique(_ id: UUID, in set: inout Set<UUID>) -> UUID {
@@ -579,8 +582,35 @@ struct BrowserModel: Codable, Equatable {
                 }
             }
         }
+        // A Space's identities in the order the full check below claims them: its pinned tree (each folder before its
+        // children), then its tabs, then its favorites.
+        func identities(of ws: Workspace) -> [UUID] {
+            func walk(_ list: [PinNode], into ids: inout [UUID]) {
+                for node in list {
+                    switch node {
+                    case .page(let page): ids.append(page.id)
+                    case .folder(let folder): ids.append(folder.id); walk(folder.children, into: &ids)
+                    }
+                }
+            }
+            var ids: [UUID] = []
+            walk(ws.pinTree, into: &ids)
+            ids += ws.tabs.map(\.id) + ws.favorites.map(\.id)
+            return ids
+        }
+        let cleanByID = Dictionary((cleanWorkspaces ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var out: [Workspace] = []
         for ws in workspaces {
+            // Unchanged since it was checked, and none of its identities taken by an earlier Space: kept as is.
+            if let clean = cleanByID[ws.id], clean == ws, !workspaceIDs.contains(ws.id) {
+                let ids = identities(of: ws)
+                if !ids.contains(where: tabIDs.contains) {
+                    workspaceIDs.insert(ws.id)
+                    tabIDs.formUnion(ids)
+                    out.append(ws)
+                    continue
+                }
+            }
             let wsID = unique(ws.id, in: &workspaceIDs)
             let tree = nodes(ws.pinTree)
             var tabs: [TabRecord] = []
@@ -597,7 +627,11 @@ struct BrowserModel: Codable, Equatable {
                                  topics: TabTopic.reconciled(ws.topics, tabs: tabs)))
         }
         let archived: [ArchivedTab]
-        if let cleanArchive, cleanArchive == archive {
+        if let cleanArchive, cleanArchive == archive, !archive.contains(where: { tabIDs.contains($0.id) }) {
+            // This function returned this Archive, so its identities are already distinct from each other; only a live page
+            // can have taken one since. None has: the Archive is kept as is, without re-inserting thousands of identities.
+            archived = archive
+        } else if let cleanArchive, cleanArchive == archive {
             var kept = archive
             for index in kept.indices {
                 let id = unique(kept[index].id, in: &tabIDs)

@@ -84,6 +84,7 @@ enum Palette {
     static let maxResults = 30
 
     /// Commands the bar offers. Parameterized ones (workspaces, move targets) are added per workspace.
+    private static let catalogEntries: [(action: BrowserAction, id: String, keywords: String)] = catalog.map { ($0.action, "\($0.action)", $0.keywords) }
     private static let catalog: [(action: BrowserAction, keywords: String)] = [
         (.newTab, "new tab blank open start homepage"),
         (.newSpace, "new workspace space create"),
@@ -206,15 +207,15 @@ enum Palette {
         for ws in m.workspaces where ws.id != m.selectedWorkspaceID {
             add(.space, id: ws.id.uuidString, title: "\(ws.plainBadge)  \(ws.name)", subtitle: "Switch workspace", action: .switchSpace(ws.id), keywords: "workspace space switch")
         }
-        var commands = catalog.map { $0.action }
-        var keywords = Dictionary(uniqueKeysWithValues: catalog.map { ("\($0.action)", $0.keywords) })
+        // The catalog's ids (each action's description, built by reflection) are made once, not on every keystroke.
+        for (action, id, keywords) in catalogEntries where action.isEnabled(in: c) {
+            add(.command, id: id, title: action.title(in: c), subtitle: "", action: action, keywords: keywords)
+        }
         for ws in m.workspaces {
             let move = BrowserAction.moveTab(to: ws.id)
-            commands.append(move)
-            keywords["\(move)"] = "move tab workspace space send \(ws.name)"
-        }
-        for action in commands where action.isEnabled(in: c) {
-            add(.command, id: "\(action)", title: action.title(in: c), subtitle: "", action: action, keywords: keywords["\(action)"] ?? "")
+            if move.isEnabled(in: c) {
+                add(.command, id: "\(move)", title: move.title(in: c), subtitle: "", action: move, keywords: "move tab workspace space send \(ws.name)")
+            }
         }
 
         var out: [PaletteResult] = []
@@ -231,9 +232,9 @@ enum Palette {
             for token in tokens {
                 var best = 0
                 for (field, weight) in fields {
-                    guard let range = field.range(of: token) else { continue }
-                    let atStart = range.lowerBound == field.startIndex
-                    let atWord = !atStart && " /.-:_".contains(field[field.index(before: range.lowerBound)])
+                    guard let at = SearchText.offset(of: token, in: field) else { continue }
+                    let atStart = at == 0
+                    let atWord = !atStart && SearchText.wordBreaks.contains(field.utf8[field.utf8.index(field.utf8.startIndex, offsetBy: at - 1)])
                     best = max(best, (atStart ? 30 : atWord ? 20 : 10) * weight)
                 }
                 if best == 0 { return nil }

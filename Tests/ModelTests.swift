@@ -447,6 +447,26 @@ private func persistenceV3Tests(root: URL) {
     var edited = clean
     edited.archive[0].url = "javascript:2"
     check(edited.sanitized(cleanArchive: clean.archive).archive.isEmpty, "a changed Archive is checked in full again")
+    // Spaces a change left alone are reused the same way: the same model as a full check, and a Space whose identity a
+    // changed Space took is checked in full again.
+    let wa = UUID(), wb = UUID(), tA = UUID(), tB = UUID()
+    let spaces = BrowserModel(selectedWorkspaceID: wa, workspaces: [
+        Workspace(id: wa, name: "A", icon: nil, color: .blue, selectedID: tA,
+                  pinTree: [.folder(PinFolder(id: UUID(), name: "F", collapsed: false, children: [.page(SavedPage(id: UUID(), url: "https://p.test/", title: "P", customTitle: nil))]))],
+                  tabs: [TabRecord(id: tA, url: "https://a.test/", title: "A", lastActiveAt: at(1))]),
+        Workspace(id: wb, name: "B", icon: nil, color: .teal, selectedID: tB, pinTree: [],
+                  tabs: [TabRecord(id: tB, url: "https://b.test/", title: "B", lastActiveAt: at(2))]),
+    ], favorites: [], archive: []).sanitized()
+    check(spaces.sanitized() == spaces, "checking a checked model changes nothing")
+    var retitled = spaces
+    retitled.workspaces[0].tabs[0].title = "New\u{0007}"
+    check(retitled.sanitized(cleanArchive: spaces.archive, cleanWorkspaces: spaces.workspaces) == retitled.sanitized(), "reused unchanged Spaces give the same result as a full check")
+    var taken = spaces
+    taken.workspaces[0].tabs[0].id = tB
+    let reusedSpaces = taken.sanitized(cleanArchive: spaces.archive, cleanWorkspaces: spaces.workspaces)
+    check(Set(reusedSpaces.allTabIDs).count == reusedSpaces.allTabIDs.count && reusedSpaces.workspaces[0].tabs[0].id == tB
+          && reusedSpaces.workspaces[1].tabs[0].id != tB && reusedSpaces.workspaces[1].tabs.map(\.url) == taken.sanitized().workspaces[1].tabs.map(\.url),
+          "an unchanged Space whose identity was taken gets a fresh one, as a full check does")
 
     // A v3 file with a bad pinned item is unreadable, not half-loaded; the file is preserved on the next save.
     let bad = freshDirectory(root, "session-v3-bad")
@@ -690,6 +710,18 @@ private func actionAndPaletteTests() {
     check(!Palette.results(for: "pin", sources: PaletteSources(context: context(m), history: [], searchEngine: .google)).contains { $0.action == .togglePin }, "pin isn't offered on a blank tab")
     check(Palette.results(for: "e", sources: sources, limit: 5).count <= 5, "results respect the limit")
     check(Palette.results(for: "   ", sources: sources).first?.action == .newTab, "whitespace counts as empty")
+    check(SearchText.offset(of: "doc", in: "swift docs") == 6 && SearchText.offset(of: "swift", in: "swift docs") == 0, "the byte search finds a token's first offset")
+    check(SearchText.offset(of: "xyz", in: "swift docs") == nil && SearchText.offset(of: "long token", in: "long") == nil, "the byte search misses absent and longer tokens")
+    check(SearchText.offset(of: SearchText.fold("Café"), in: SearchText.fold("Le CAFÉ du coin")) == 3, "folded text with accents matches byte for byte")
+    check(SearchText.offset(of: "emoji", in: "🎉 emoji") == 5 && SearchText.offset(of: "a", in: "") == nil, "offsets count UTF-8 bytes; an empty field matches nothing")
+    // The byte search agrees with Foundation's character search (what it replaced) on folded text, offsets included.
+    let fields = ["the swift programming language", "https://docs.swift.org/swift-book/", "inbox – mail", "le café du coin", "🎉 party-time_now", "a.b/c:d e", ""].map(SearchText.fold)
+    let probes = ["swift", "docs", "book/", "mail", "–", "cafe", "café", "party", "time", "now", "c:d", "zzz", "🎉", " e"].map(SearchText.fold)
+    check(fields.allSatisfy { field in probes.allSatisfy { token in
+        let mine = SearchText.offset(of: token, in: field)
+        let foundation = field.range(of: token).map { field.utf8.distance(from: field.startIndex, to: $0.lowerBound) }
+        return mine == foundation
+    } }, "the byte search finds exactly what range(of:) finds, at the same place")
     _ = home
 }
 

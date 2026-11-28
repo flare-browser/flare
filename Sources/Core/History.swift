@@ -10,6 +10,9 @@ enum SearchText {
             .split(whereSeparator: \.isWhitespace).map(String.init)
     }
 
+    /// The characters a match right after counts as the start of a word (the command bar ranks those higher).
+    static let wordBreaks = Set(" /.-:_".utf8)
+
     static func fold(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
 
     /// `fold`, remembered: the command bar folds the same titles and addresses (every tab, command and Archive entry) on each
@@ -27,7 +30,23 @@ enum SearchText {
 
     /// `matches` for tokens already taken from the query (`tokens`), on fields already folded.
     static func matches(tokens wanted: [String], folded fields: [String]) -> Bool {
-        wanted.allSatisfy { token in fields.contains { $0.contains(token) } }
+        wanted.allSatisfy { token in fields.contains { offset(of: token, in: $0) != nil } }
+    }
+
+    /// Where `token` first appears in `field`, as a UTF-8 offset; both are already folded (`fold`, `tokens`). A byte search:
+    /// Foundation's `contains` and `range(of:)` compare Character by Character, which was most of the command bar's cost per
+    /// keystroke with a long Archive.
+    static func offset(of token: String, in field: String) -> Int? {
+        if token.isEmpty { return 0 }
+        var field = field, token = token
+        field.makeContiguousUTF8(); token.makeContiguousUTF8()
+        return field.utf8.withContiguousStorageIfAvailable { haystack -> Int? in
+            token.utf8.withContiguousStorageIfAvailable { needle -> Int? in
+                guard let base = haystack.baseAddress, let wanted = needle.baseAddress, needle.count <= haystack.count,
+                      let found = memmem(base, haystack.count, wanted, needle.count) else { return nil }
+                return base.distance(to: found.assumingMemoryBound(to: UInt8.self))
+            } ?? nil
+        } ?? nil
     }
 
     /// True when every token of `query` appears in at least one of the fields. An empty query matches everything.

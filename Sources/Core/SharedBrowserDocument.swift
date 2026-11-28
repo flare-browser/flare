@@ -12,10 +12,10 @@ struct SharedBrowserDocument: VersionedDocument {
 
     func sanitized() -> SharedBrowserDocument { sanitized(reusing: nil) }
 
-    /// `previous` is a document this function already returned (the one in memory): its Archive is not checked again
-    /// while it is unchanged (see `BrowserModel.sanitized(cleanArchive:)`).
+    /// `previous` is a document this function already returned (the one in memory): its Archive and its unchanged Spaces are
+    /// not checked again (see `BrowserModel.sanitized(cleanArchive:cleanWorkspaces:)`).
     func sanitized(reusing previous: SharedBrowserDocument?) -> SharedBrowserDocument {
-        let clean = layout.sanitized(cleanArchive: previous?.layout.archive)
+        let clean = layout.sanitized(cleanArchive: previous?.layout.archive, cleanWorkspaces: previous?.layout.workspaces)
         var seen = Set<UUID>()
         return SharedBrowserDocument(layout: clean, splits: splits.reconciled(with: clean), importedWindows: importedWindows.filter { seen.insert($0).inserted })
     }

@@ -128,7 +128,8 @@ await new Promise(resolve => reserve.close(resolve));
 const spawned = performance.timeOrigin + performance.now();
 const child = spawn(binary, [`--flare-data-root=${dataRoot}`, `--flare-url=${origin}/`, `--remote-debugging-port=${port}`, '--use-mock-keychain', '--no-first-run',
   '--flare-test-controls', `--flare-test-download-dir=${dataRoot}-downloads`, '--flare-native-sidebar', tabbed ? '--flare-tabbed-views' : '--flare-no-tabbed-views', ...(process.env.FLARE_PERF_EXTRA_ARGS ?? '').split(' ').filter(Boolean)],
-  { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } });
+  // FLARE_PERF_INJECT=<dylib>: loaded into the app (node drops DYLD_* from its own environment, so it is passed on here).
+  { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...(process.env.FLARE_PERF_INJECT ? { DYLD_INSERT_LIBRARIES: process.env.FLARE_PERF_INJECT } : {}) } });
 const exited = once(child, 'exit');
 const reports = new EventEmitter();
 let text = '';
@@ -170,8 +171,10 @@ const measure = async (name, run) => {
   if (process.env.FLARE_PERF_VERBOSE) console.error(`phase ${name}`);
   const before = await counters();
   // FLARE_PERF_SAMPLE=<phase>:<file> records a 4-second /usr/bin/sample of the app during that phase (profiling only).
+  // FLARE_PERF_SAMPLE_DIR=<dir> records every phase, each to <dir>/<phase>.txt, in one run.
   const [samplePhase, sampleFile] = (process.env.FLARE_PERF_SAMPLE ?? '').split(':');
-  const sampler = samplePhase === name ? spawn('/usr/bin/sample', [String(child.pid), '4', '-file', sampleFile], { stdio: 'ignore' }) : null;
+  const sampleTo = process.env.FLARE_PERF_SAMPLE_DIR ? path.join(process.env.FLARE_PERF_SAMPLE_DIR, `${name}.txt`) : samplePhase === name ? sampleFile : null;
+  const sampler = sampleTo ? spawn('/usr/bin/sample', [String(child.pid), '4', '-file', sampleTo], { stdio: 'ignore' }) : null;
   if (sampler) await delay(800);
   const started = performance.now();
   await run();
@@ -210,7 +213,7 @@ try {
   const openStart = performance.now();
   const openBefore = await counters();
   const [openPhase, openFile] = (process.env.FLARE_PERF_SAMPLE ?? '').split(':');
-  if (openPhase === 'openTabs') spawn('/usr/bin/sample', [String(child.pid), '2', '-file', openFile], { stdio: 'ignore' });
+  if (openPhase === 'openTabs' || process.env.FLARE_PERF_SAMPLE_DIR) spawn('/usr/bin/sample', [String(child.pid), '2', '-file', process.env.FLARE_PERF_SAMPLE_DIR ? path.join(process.env.FLARE_PERF_SAMPLE_DIR, 'openTabs.txt') : openFile], { stdio: 'ignore' });
   for (let n = 1; n <= tabCount; n++) {
     const started = performance.timeOrigin + performance.now();
     // New Tab opens the command bar and the test pipe has no "open in new tab"; a tab made over the debugger takes the
