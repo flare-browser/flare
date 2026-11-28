@@ -768,6 +768,9 @@ static void BoostPickBrowserClosed(int identifier);
         stripView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         [frameView addSubview:stripView positioned:NSWindowAbove relativeTo:self.swiftSidebar];
         container.stripView = stripView;
+        // The page is laid out for the saved sidebar width from the start: syncing the strip at width 0 laid it out once with
+        // the hidden-sidebar insets, and again a moment later when the width was set.
+        container.shownWidth = SavedSidebarWidth();
         [container syncStrip];
       }
       InstallSidebarKeys();

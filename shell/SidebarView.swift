@@ -1222,13 +1222,13 @@ private struct ChromiumPageBar: View {
     }
 }
 
-/// Moves the sliding sidebar when drawn, not in layout: a layout offset moved the rows' visible rect on every frame of a
-/// slide, and the lazy list placed all of its rows again each time.
+/// Moves the sliding sidebar with a transform, not a layout offset (which moved the rows' visible rect on every frame of a
+/// slide, so the lazy list placed all of its rows again each time). Not `visualEffect`: that drew the whole sidebar into a
+/// CPU-backed layer that was repainted, and waited on, after every change of the sidebar (each tab switch).
 struct ChromiumSlideShift: ViewModifier {
     let x: CGFloat
     func body(content: Content) -> some View {
-        if #available(macOS 14.0, *) { content.visualEffect { effect, _ in effect.offset(x:x) } }
-        else { content.offset(x:x) }
+        content.transformEffect(CGAffineTransform(translationX: x, y: 0))
     }
 }
 

@@ -310,7 +310,7 @@ try {
       definition: 'process start to the first page\'s first-paint entry (page time origin + paint time)' },
     openTabs: { tabs: tabCount, wallClockMs: openTotalMs, perTab: stats(opened),
       definition: 'per tab: New Tab action sent to the page\'s load event reaching the fixture server; tabs opened one after another' },
-    sidebarActions: { selectTab: stats(selectTimes), switchSpace: stats(spaceTimes),
+    sidebarActions: { selectTab: { ...stats(selectTimes), samples: selectTimes.map(round) }, switchSpace: { ...stats(spaceTimes), samples: spaceTimes.map(round) },
       definition: 'action sent over the test pipe to the shell\'s status report; includes the report\'s own cost' },
     unloading: { loadedBefore: loadedBefore.length, unloaded: Number(swept[1]), loadedAfter,
       definition: policyIdleSeconds === null ? 'one forced idle sweep with the idle time set to zero'

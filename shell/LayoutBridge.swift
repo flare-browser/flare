@@ -1189,11 +1189,15 @@ private final class ChromiumLayoutOwner {
         }
         let nextSelection = request.operation.editsWorkspaceAppearance || (request.operation == .createTab && request.select == false) ? selection : WindowSelectionDocument(model: layout)
         if request.operation == .selectWorkspace || request.operation == .selectTab {
-            // A tab switch (the most frequent action) writes the window's selection a moment later on a background queue, as
-            // the shared document's activity times are; quitting, saving the session and closing the window write what is
-            // waiting. A Space switch still saves at once, and is refused when that save fails.
-            if request.operation == .selectTab { selectionStore(window).saveSoon(nextSelection) }
-            else { try selectionStore(window).save(nextSelection) }
+            // A tab or Space switch writes the window's selection a moment later on a background queue, as the shared
+            // document's activity times are; quitting, saving the session and closing the window write what is waiting.
+            // A Space switch is still refused when its selection cannot be stored: the folder is created (or found) now,
+            // which fails where the window's folder is blocked; the write itself follows on the background queue.
+            let selectionFile = selectionStore(window)
+            if request.operation == .selectWorkspace {
+                try FileManager.default.createDirectory(at: selectionFile.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
+            selectionFile.saveSoon(nextSelection)
             windows[window] = nextSelection
             if request.operation == .selectTab {
                 do { try followExpansion(from: selection.projecting(document.layout), to: layout) }
