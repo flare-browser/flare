@@ -25,6 +25,12 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// Takes what another window saved since this model was made (a window that stays open shows current choices).
+    func reloadFromStore() {
+        guard case .loaded(let stored)? = store?.load(), stored != values else { return }
+        values = stored
+    }
+
     func update(_ change: (inout AppSettings) -> Void) {
         var next = values
         change(&next)

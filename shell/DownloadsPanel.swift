@@ -59,6 +59,9 @@ final class ChromiumDownloadsWindow: NSObject, NSWindowDelegate {
     let model: ChromiumDownloadsModel
     private let perform: (String, UUID?) -> String?
     private var observers: [NSObjectProtocol] = []
+    /// The Recent Files shelf's choices (which kinds of file it lists); re-read whenever the window comes forward, since
+    /// Settings may have changed them while this window stayed open.
+    private var settings: SettingsModel?
 
     init(key: ObjectIdentifier, parent: NSWindow, isPrivate: Bool, ledger: ChromiumDownloadLedger, directory: URL, theme: WorkspaceTheme?,
          perform: @escaping (String, UUID?) -> String?) {
@@ -72,6 +75,7 @@ final class ChromiumDownloadsWindow: NSObject, NSWindowDelegate {
         window.delegate = self
         let media = ChromiumMediaLibrary.model(directory: directory)
         let settings = SettingsModel(store: SettingsStore(directory: directory))
+        self.settings = settings
         window.contentView = PanelWindow.hosting(ChromiumDownloadsView(model: model, media: media, settings: settings, isPrivate: isPrivate, theme: theme) { [weak self] action, id in self?.run(action, id) })
         ChromiumKeyLoop.configure(window)
         observers.append(NotificationCenter.default.addObserver(forName: .chromiumDownloadsDidChange, object: ledger, queue: .main) { [weak self] _ in
@@ -89,6 +93,8 @@ final class ChromiumDownloadsWindow: NSObject, NSWindowDelegate {
         model.problem = perform(action, id)
         reload()
     }
+
+    func windowDidBecomeKey(_ notification: Notification) { settings?.reloadFromStore() }
 
     func windowWillClose(_ notification: Notification) {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
