@@ -114,7 +114,7 @@ const port = reserve.address().port;
 await new Promise(resolve => reserve.close(resolve));
 const spawned = performance.timeOrigin + performance.now();
 const child = spawn(binary, [`--flare-data-root=${dataRoot}`, `--flare-url=${origin}/`, `--remote-debugging-port=${port}`, '--use-mock-keychain', '--no-first-run',
-  '--flare-test-controls', `--flare-test-download-dir=${dataRoot}-downloads`, '--flare-native-sidebar', tabbed ? '--flare-tabbed-views' : '--flare-no-tabbed-views'],
+  '--flare-test-controls', `--flare-test-download-dir=${dataRoot}-downloads`, '--flare-native-sidebar', tabbed ? '--flare-tabbed-views' : '--flare-no-tabbed-views', ...(process.env.FLARE_PERF_EXTRA_ARGS ?? '').split(' ').filter(Boolean)],
   { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env } });
 const exited = once(child, 'exit');
 const reports = new EventEmitter();
@@ -196,6 +196,8 @@ try {
   const opened = [];
   const openStart = performance.now();
   const openBefore = await counters();
+  const [openPhase, openFile] = (process.env.FLARE_PERF_SAMPLE ?? '').split(':');
+  if (openPhase === 'openTabs') spawn('/usr/bin/sample', [String(child.pid), '2', '-file', openFile], { stdio: 'ignore' });
   for (let n = 1; n <= tabCount; n++) {
     const started = performance.timeOrigin + performance.now();
     // New Tab opens the command bar and the test pipe has no "open in new tab"; a tab made over the debugger takes the
