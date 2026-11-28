@@ -637,6 +637,8 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
   if (sidebar) {
     [file addItemWithTitle:@"New Folder" action:@selector(newFolder:) keyEquivalent:@""].target = self;
     [file addItemWithTitle:@"New Quick Window" action:@selector(newQuickWindow:) keyEquivalent:@""].target = self;
+    // A new tab on the Document App setting's "new document" address (as the command bar's New Document); no shortcut.
+    [file addItemWithTitle:@"New Document" action:@selector(newDocument:) keyEquivalent:@""].target = self;
   }
   [self add:@"New Window" command:@"IDC_NEW_WINDOW" key:@"n" modifiers:cmd menu:file];
   if (sidebar) {
