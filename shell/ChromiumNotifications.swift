@@ -86,6 +86,9 @@ final class ChromiumNotificationPresenter: NSObject, UNUserNotificationCenterDel
     private(set) var recorded: [Record] = []
     private var limiter = WebNotificationLimiter()
     private var authorized: Bool?
+    /// The system identifier each shown notification went out under, by origin, page and the page's own id: a tagged one is
+    /// filed under its tag, so `close()` (which names only the id) finds it here.
+    private var postedIdentifiers: [String: String] = [:]
     var clicked: ((Int, String) -> Void)?
 
     static var canNotify: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app" }
@@ -106,6 +109,8 @@ final class ChromiumNotificationPresenter: NSObject, UNUserNotificationCenterDel
             return .shown
         }
         guard Self.canNotify else { return .unavailable }
+        if postedIdentifiers.count >= 1000 { postedIdentifiers.removeAll() }
+        postedIdentifiers["\(origin)|\(browser)|\(id)"] = Self.identifier(origin: origin, browser: browser, id: id, tag: tag)
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let post = {
@@ -117,6 +122,8 @@ final class ChromiumNotificationPresenter: NSObject, UNUserNotificationCenterDel
             center.add(UNNotificationRequest(identifier: Self.identifier(origin: origin, browser: browser, id: id, tag: tag), content: content, trigger: nil))
         }
         if authorized == true { post(); return .shown }
+        // Asked again each time (a change in System Settings takes effect), but a refusal already known is reported as one.
+        let refused = authorized == false
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -125,13 +132,16 @@ final class ChromiumNotificationPresenter: NSObject, UNUserNotificationCenterDel
                 }
             }
         }
-        return .shown
+        return refused ? .unavailable : .shown
     }
 
     func withdraw(origin: String, browser: Int, id: String, tag: String) {
         recorded.removeAll { $0.origin == origin && $0.browser == browser && $0.id == id }
         guard !recording, Self.canNotify else { return }
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.identifier(origin: origin, browser: browser, id: id, tag: tag)])
+        let posted = postedIdentifiers.removeValue(forKey: "\(origin)|\(browser)|\(id)")
+        let identifier = posted ?? Self.identifier(origin: origin, browser: browser, id: id, tag: tag)
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [identifier])
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,

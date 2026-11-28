@@ -228,8 +228,10 @@ enum FlareStartPage {
     /// Whether `address` is a start page of this kind: it shows as an empty New Tab, never as the page's own `data:` text.
     static func isStartPageAddress(_ address: String?) -> Bool { address?.hasPrefix(addressMarker) == true }
 
-    /// The address every blank tab of a regular window loads, whatever the new-tab setting says: Chromium's landing page is never shown.
+    /// The address every blank tab of a regular window loads: the page set in Settings ▸ "New tabs open: A web page" (stored
+    /// already checked as an http(s) address), else the blank start page. Chromium's landing page is never shown.
     static func newTabAddress(settings: AppSettings, favorites: [Favorite], theme: WorkspaceTheme?, systemScheme: ColorScheme) -> String {
+        if let homepage = settings.homepage, URL(string: homepage).flatMap(SessionSanitizer.persistableURL) != nil { return homepage }
         // No start page: a blank tab is the Space's own colour and nothing else (the command bar is where you search).
         let scheme = theme.map { ChromiumThemeContrast.scheme(for: $0, inherited: systemScheme) }
         return address(forHTML: blankHTML(theme: theme, scheme: scheme))

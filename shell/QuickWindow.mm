@@ -9,6 +9,7 @@
 #include "include/wrapper/cef_helpers.h"
 #include "QuickWindow.h"
 #import "PanelFind.h"
+#include "PageDevTools.h"
 #import "PanelThemeBridge.h"
 #include "include/cef_find_handler.h"
 
@@ -143,6 +144,8 @@ class LittleClient : public CefClient, public CefLifeSpanHandler, public CefDisp
     CEF_REQUIRE_UI_THREAD();
     FlareLittleWindow* window = window_;
     if (window && window->browser && window->browser->IsSame(browser)) window->browser = nullptr;
+    // As Peek does: a DevTools call still waiting (find's selection, ⌘E) must not keep the closed page alive until quit.
+    FlareDevToolsBrowserClosed(browser->GetIdentifier());
     [window finish];
   }
   // A link that asks for a new window stays in this one.

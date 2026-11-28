@@ -204,6 +204,20 @@ func runChromiumDownloadTests(root: URL) {
     _ = act("retry", never)
     _ = act("retryUnavailable", never)
     check(byName["never.bin"]?["state"] as? String == "failed" && byName["never.bin"]?["detail"] as? String != nil, "a retry that cannot start leaves the entry failed")
+    // A Retry cancelled before Chromium reports its new item stays cancelled: that item is cancelled as soon as it appears.
+    send(event(item, 21, "progress", path: chosen.appendingPathComponent("late.bin").path, url: source + "late", received: 1))
+    send(event(item, 21, "interrupted", path: chosen.appendingPathComponent("late.bin").path, url: source + "late", reason: 31))
+    let late = byName["late.bin"]?["id"] as? String
+    _ = act("retry", late)
+    check(act("cancel", late)["downloadNatives"] == nil && byName["late.bin"]?["state"] as? String == "cancelled", "cancelling a Retry before it starts")
+    let lateCount = rows().count
+    let lateItem = event(item, 22, "progress", path: chosen.appendingPathComponent("Unconfirmed 9.crdownload").path, url: source + "late", received: 1)
+    check(owner!.request("downloadEvent", window, ["download": lateItem])["downloadCancel"] as? Bool == true, "the retried item is cancelled when it appears")
+    send(event(item, 22, "progress", path: chosen.appendingPathComponent("Unconfirmed 9.crdownload").path, url: source + "late", received: 2))
+    send(event(item, 22, "canceled", path: chosen.appendingPathComponent("Unconfirmed 9.crdownload").path, url: source + "late"))
+    check(byName["late.bin"]?["state"] as? String == "cancelled" && rows().count == lateCount, "and the entry stays cancelled, with no new row")
+    send(event(item, 23, "progress", path: chosen.appendingPathComponent("other.bin").path, url: source + "late", received: 1))
+    check(byName["other.bin"]?["state"] as? String == "inProgress", "a later download of that address is not cancelled")
     // Removing a paused download ends it in Chromium and ignores its later reports.
     send(event(item, 14, "progress", path: chosen.appendingPathComponent("gone.bin").path, url: source + "gone", received: 1))
     send(event(item, 14, "paused", path: chosen.appendingPathComponent("gone.bin").path, url: source + "gone", received: 1))

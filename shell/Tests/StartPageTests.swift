@@ -72,7 +72,9 @@ func runStartPageTests() {
     // Setting: only "Blank tab" builds the page.
     check(P.isStartPageAddress(P.newTabAddress(settings: startPage(), favorites: [], theme: nil, systemScheme: .dark)), "Blank tab builds the page")
     var web = startPage(); web.homepage = "https://example.com/"
-    check(P.isStartPageAddress(P.newTabAddress(settings: web, favorites: [], theme: nil, systemScheme: .light)), "a blank tab is the start page whatever the setting")
+    check(P.newTabAddress(settings: web, favorites: [], theme: nil, systemScheme: .light) == "https://example.com/", "with \"A web page\" chosen, a new tab opens that page")
+    var unusable = startPage(); unusable.homepage = "javascript:alert(1)"
+    check(P.isStartPageAddress(P.newTabAddress(settings: unusable, favorites: [], theme: nil, systemScheme: .light)), "an address that is not a web page falls back to the start page")
     let stored = try? JSONDecoder().decode(AppSettings.self, from: Data(#"{"showStartPageContent":false}"#.utf8))
     check(stored.map { ChromiumNewTabChoice.current($0) == .startPage } == true, "a stored blank-page choice migrates to the start page")
 

@@ -41,10 +41,15 @@ enum ChromiumBoostsPanel {
     /// code; this only records that a pick is under way and where its answer goes.
     static var pickStart: (() -> Bool)?
     static var pickCancel: (() -> Void)?
+    /// The site whose page `pickStart` picks on. Pick on Page is offered only while the open draft is for that site: a draft
+    /// for another site, opened later from the list, would otherwise take a selector from the first site's page.
+    static var pickSite: String?
+    static var canPick: Bool { pickStart != nil && pickSite != nil && panel?.model.editor?.saveSite == pickSite }
 
     static func togglePick() {
-        guard let panel, panel.model.editor != nil, pickStart != nil else { return }
+        guard let panel, panel.model.editor != nil else { return }
         if panel.model.picking { pickCancel?(); panel.model.picking = false; return }
+        guard canPick else { return }
         panel.model.editor?.selectorProblem = nil
         panel.model.picking = pickStart?() == true
         if !panel.model.picking { panel.model.editor?.selectorProblem = "Open the page this Site Style is for, then pick again." }
@@ -64,7 +69,7 @@ enum ChromiumBoostsPanel {
         let editor = panel?.model.editor
         let object: [String: Any] = ["open": editor != nil, "picking": panel?.model.picking ?? false,
                                      "hidden": editor?.composition.style.hidden ?? [], "problem": editor?.selectorProblem ?? NSNull(),
-                                     "canPick": pickStart != nil]
+                                     "canPick": canPick]
         return (try? JSONSerialization.data(withJSONObject: object)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
     }
 

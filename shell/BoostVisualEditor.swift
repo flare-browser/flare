@@ -185,7 +185,7 @@ struct ChromiumBoostVisualEditor: View {
 
     private var zapControls: some View {
         PanelGroup(title: "Zap", footer: "Hide elements with CSS selectors, such as .ad-banner or #cookie-notice.", accessory: {
-            if ChromiumBoostsPanel.pickStart != nil {
+            if ChromiumBoostsPanel.canPick || model.picking {
                 Button(model.picking ? "Stop Picking" : "Pick on Page") { ChromiumBoostsPanel.togglePick() }
                     .buttonStyle(PanelActionStyle(compact: true))
                     .accessibilityLabel(model.picking ? "Stop picking an element" : "Pick an element on the page")

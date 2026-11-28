@@ -839,6 +839,7 @@ static void BoostPickBrowserClosed(int identifier);
 }
 - (void)removed:(int)identifier {
   [self cancelPendingSplitForIdentifier:identifier];
+  if (lastCreated_ && lastCreated_->GetIdentifier() == identifier) lastCreated_ = nullptr;
   const auto before = browsers_.size();
   browsers_.erase(std::remove_if(browsers_.begin(), browsers_.end(), [identifier](const auto& b) {
     return b->GetIdentifier() == identifier;
@@ -2197,7 +2198,7 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
         NSDictionary* added = [self layout:@"createTab" fields:fields];
         if (![added[@"ok"] boolValue]) { startupPlaceholders.insert(identifier); return; }
         record = added[@"id"];
-        // A blank new tab with the "Blank tab" setting loads Flare's own page (NULL for blank and web-page settings).
+        // A blank new tab loads the page the new-tab setting names: Flare's blank start page, or the chosen web page.
         if (!IsWebAddress(address) && IsNewTabAddress(address) && layoutConnection) {
           if (char* start = FlareLayoutStartPageAddress(layoutConnection)) { url = @(start); FlareLayoutFreeString(start); }
         }
@@ -3258,6 +3259,7 @@ void FlareNativeBrowserChanged(CefRefPtr<CefBrowser> browser, bool enabled) {
   StartResumableDownloadPolling(browser);
 }
 static void EndPrivateDownloadsIfNone();
+static void ReleasePrivateContextsIfNone();
 void FlareNativeBrowserClosed(int identifier) {
   FlareDevToolsBrowserClosed(identifier);
   notificationPages.erase(identifier);
@@ -3286,6 +3288,7 @@ void FlareNativeBrowserClosed(int identifier) {
     if (shell.empty) [shells removeObjectForKey:key];
   }
   EndPrivateDownloadsIfNone();
+  ReleasePrivateContextsIfNone();
 }
 void FlareNativeFocusChanged(CefRefPtr<CefBrowser> browser) {
   [shells[Key(FlareNativeWindowForBrowser(browser))] focus:browser->GetIdentifier()];
@@ -3550,10 +3553,14 @@ void FlareNativeNavigationFinished(CefRefPtr<CefBrowser> browser) {
 }
 void FlareNativeQuitCanceled() { quitInProgress = NO; }
 void FlareNativePrepareForQuit() {
+  // A second quit while the first is still under way (⌘Q again during a "Leave this page?" sheet, or a SIGTERM) keeps the
+  // session the first one saved: the windows that first quit already closed are gone from the layout by now, and saving
+  // again would reopen fewer windows next launch. Declining a sheet clears `quitInProgress`, so a later quit saves anew.
+  const BOOL alreadyQuitting = quitInProgress;
   quitInProgress = YES;
   for (FlareNativeShell* shell in shells.allValues) { [shell stopObservingNestedResize]; [shell cancelPendingSplit:nil]; }
   explicitCloses.clear();
-  if (!layoutConnection) return;
+  if (!layoutConnection || alreadyQuitting) return;
   // Before any window closes: record which normal windows the next launch should reopen.
   NSMutableDictionary* frames = [NSMutableDictionary dictionary];
   for (FlareNativeShell* shell in shells.allValues) {
@@ -3715,6 +3722,9 @@ bool FlareNativeCanReopen(CefRefPtr<CefBrowser> browser) {
 bool FlareNativeCloseSelectedPage(CefRefPtr<CefBrowser> browser) {
   if (!FlareNativeCanTransfer(browser)) return false;
   FlareNativeShell* shell = shells[Key(FlareNativeWindowForBrowser(browser))];
+  // An empty Space shows its empty state while the page of the Space left behind stays alive behind the cover: that page
+  // is not this Space's, so ⌘W leaves it alone.
+  if (shell.workspaceReply && ![shell.workspaceReply[@"selectedPage"] isKindOfClass:NSString.class]) return true;
   auto selected = [shell selectedBrowser];
   if (!selected || !selected->IsValid()) return true;
   [shell closeIdentifier:selected->GetIdentifier()];
@@ -4049,7 +4059,13 @@ void FlareNativeDownloadUpdated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDown
   const bool isPrivate = [scope isEqual:PrivateDownloadScope];
   if (isPrivate) privateDownloadsSeen = true;
   if (![state isEqual:@"progress"]) fprintf(stderr, "Flare: download %s item %u %s (interrupt reason %d)\n", isPrivate ? "private" : "saved", number, state.UTF8String, reason);
-  WindowlessLayout(@{@"operation":@"downloadEvent",@"download":event});
+  NSDictionary* answer = WindowlessLayout(@{@"operation":@"downloadEvent",@"download":event});
+  // The person cancelled this download's Retry before it started: it ends here instead of running unseen.
+  if ([answer[@"downloadCancel"] boolValue] && callback && !ends) {
+    callback->Cancel();
+    downloadCallbacks.erase(key); downloadTargets.erase(key); downloadForwarded.erase(key);
+    return;
+  }
   if (callback && !ends) downloadCallbacks[key] = callback; else downloadCallbacks.erase(key);
   if (ends) { downloadTargets.erase(key); downloadForwarded.erase(key); }
   // A download interrupted by something other than the user is a failure toast, with Flare's failure cue. CEF hands a
@@ -5221,7 +5237,8 @@ static void OpenPeekAsTab(NSWindow* window, const std::string& url) {
 }
 namespace {
 std::map<std::string, CefRefPtr<CefRequestContext>> profileContexts;
-// In-memory contexts of Flare's private windows; released with the profile contexts at shutdown.
+// In-memory contexts of Flare's private windows; released once no private window is left (each one's cookies, cache and
+// network state end with the private session), and at shutdown with the profile contexts.
 std::vector<CefRefPtr<CefRequestContext>> privateContexts;
 void ReleaseProfileContexts() { profileContexts.clear(); privateContexts.clear(); }
 // Each Flare profile is its own Chrome profile: a request context whose cache lies in <data root>/FlareProfile-<id>.
@@ -5638,4 +5655,10 @@ void FlareNativeSetDefaultBrowser() {
       if (error) fprintf(stderr, "Flare: default browser for %s not set: %s\n", scheme.UTF8String, error.localizedDescription.UTF8String);
     }];
   }
+}
+// Once no private window is left, the private sessions' in-memory contexts go (see `privateContexts`).
+static void ReleasePrivateContextsIfNone() {
+  if (privateContexts.empty()) return;
+  for (FlareNativeShell* shell in shells.allValues) if (shell.isPrivateWindow) return;
+  privateContexts.clear();
 }

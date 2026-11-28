@@ -75,8 +75,9 @@ enum ChromiumClipboardActions {
 
     /// Called only for Paste and Go. Reads text once and leaves the pasteboard unchanged.
     static func pasteAndGo(engine: SearchEngine, siteSearches: [SiteSearch],
-                           pasteboard: NSPasteboard = .general) -> Result<URL, Failure> {
-        guard let raw = pasteboard.string(forType: .string) else { return .failure(.noText) }
+                           pasteboard: NSPasteboard? = nil) -> Result<URL, Failure> {
+        // Runtime checks set `testPasteboard`, so they never read what the person copied.
+        guard let raw = (pasteboard ?? testPasteboard ?? .general).string(forType: .string) else { return .failure(.noText) }
         return resolve(raw, engine: engine, siteSearches: siteSearches)
     }
 }

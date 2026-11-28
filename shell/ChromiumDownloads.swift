@@ -187,6 +187,8 @@ final class ChromiumDownloadLedger {
     private var ignored: Set<String> = []
     /// Source address of a retried download → the entry its new item continues.
     private var restarting: [String: UUID] = [:]
+    /// Source addresses of retries cancelled before Chromium reported their new item: that item is cancelled when it appears.
+    private var cancelledRestarts: Set<String> = []
     /// Engine downloads already merged, by guid, so polling the engine again changes nothing.
     private var merged: [String: UUID] = [:]
     /// Why a restored download stays Retry (the engine's reason or the folder rule), by entry; memory only.
@@ -224,6 +226,18 @@ final class ChromiumDownloadLedger {
     func reservedPaths() -> Set<String> { Set(records.filter { $0.state == .inProgress }.map(\.path)) }
 
     // MARK: Reports from Chromium
+
+    /// True when `event` is the first report of a download whose Retry was cancelled before it started: the caller cancels
+    /// the item, and its later reports are ignored.
+    func takeCancelledRestart(_ event: ChromiumDownloadEvent) -> Bool {
+        let key = "\(event.scope)/\(event.item)"
+        guard !cancelledRestarts.isEmpty, live[key] == nil, !ignored.contains(key),
+              let source = event.url.flatMap(URL.init(string:)).flatMap(SessionSanitizer.persistableURL),
+              cancelledRestarts.remove(source) != nil else { return false }
+        let ends = event.state == .complete || event.state == .canceled || (event.state == .interrupted && !event.resumable)
+        if !ends { ignored.insert(key) }
+        return true
+    }
 
     @discardableResult
     func apply(_ event: ChromiumDownloadEvent) -> UUID? {
@@ -422,6 +436,11 @@ final class ChromiumDownloadLedger {
 
     func markCancelled(_ id: UUID) {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return }
+        // A Retry still waiting for its first report: its item must not bring the entry back when it starts.
+        if handles[id] == nil, let source = records[index].sourceURL, restarting[source] == id {
+            restarting[source] = nil
+            cancelledRestarts.insert(source)
+        }
         handles[id] = nil; progress[id] = nil
         records[index].state = .cancelled; records[index].finishedAt = clock(); records[index].detail = nil
         save(); notify(force: true)
@@ -457,7 +476,7 @@ final class ChromiumDownloadLedger {
     /// A private session ended: its entries go, and anything still reporting is ignored.
     func discardAll() {
         for (key, _) in live { ignored.insert(key) }
-        records = []; progress = [:]; live = [:]; handles = [:]; restarting = [:]; merged = [:]; retryNotes = [:]
+        records = []; progress = [:]; live = [:]; handles = [:]; restarting = [:]; cancelledRestarts = []; merged = [:]; retryNotes = [:]
         notify(force: true)
     }
 

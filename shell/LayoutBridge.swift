@@ -366,6 +366,17 @@ private final class ChromiumLayoutOwner {
         return ChromiumSettingsInfo(own: own, flare: .init(settings), effective: .init(settings(profile: profile, isPrivate: false)))
     }
     func profileID(of workspace: UUID) -> UUID? { (try? profileState.get())?.profile(for: workspace)?.id }
+    /// Where restoring `entry` puts it (the model's `restore` rule): its own Space while that exists, else the window's.
+    private func landing(of entry: ArchivedTab, in model: BrowserModel) -> UUID {
+        model.workspace(entry.workspaceID) != nil ? entry.workspaceID : model.selectedWorkspaceID
+    }
+    /// The newest closed tab `window` may reopen. The Archive is shared by every profile and Reopen Closed Tab restores into
+    /// the tab's own Space, so a tab whose Space uses another profile than the window's is skipped: reopening it here would
+    /// switch this window to that Space and load the page with this window's cookies.
+    func reopenable(in model: BrowserModel, window: UUID) -> ArchivedTab? {
+        let profile = windowProfiles[window]
+        return model.archive.last { $0.reason.isReopenable && profileID(of: landing(of: $0, in: model)) == profile }
+    }
     lazy var settings: AppSettings = { if case .loaded(let saved) = settingsStore.load() { return saved }; return AppSettings() }()
     lazy var preferences: ChromiumPreferences = { if case .loaded(let saved) = preferenceStore.load() { return saved }; return ChromiumPreferences() }()
     /// Names the last Tidy Titles gave in each Space, so Undo clears only names Flare made and the user kept.
@@ -515,6 +526,7 @@ private final class ChromiumLayoutOwner {
     }
     deinit {
         if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
+        store.flush()
         for selection in selectionStores.values { selection.flush() }
     }
     private var terminationObserver: NSObjectProtocol?
@@ -610,7 +622,9 @@ private final class ChromiumLayoutOwner {
         }
         if let reply = try boostReply(request) { return reply }
         if let reply = try idleReply(request) { return reply }
-        if request.operation == .saveWindowSession { for selection in selectionStores.values { selection.flush() }; try saveWindowSession(frames: request.frames ?? [:]); return ChromiumLayoutReply(ok: true) }
+        // Quit: the engine's `terminate:` never posts willTerminate, so titles, addresses and activity times still waiting for
+        // their deferred write are written here, before any window closes.
+        if request.operation == .saveWindowSession { store.flush(); for selection in selectionStores.values { selection.flush() }; try saveWindowSession(frames: request.frames ?? [:]); return ChromiumLayoutReply(ok: true) }
         guard let selection = windows[window] else { throw ChromiumLayoutFailure(code: "window", message: "Open this window before changing its layout.") }
         if request.operation == .closeWindow {
             store.flush()
@@ -727,7 +741,8 @@ private final class ChromiumLayoutOwner {
             return reply(window: window)
         }
         if request.operation == .archiveStatus {
-            return ChromiumLayoutReply(ok:true,canReopen:document.layout.reopenable != nil)
+            let model = windows[request.window]?.projecting(document.layout) ?? document.layout
+            return ChromiumLayoutReply(ok:true,canReopen:reopenable(in: model, window: request.window) != nil)
         }
         if request.operation == .pageInfo {
             var result = ChromiumLayoutReply(ok:true)
@@ -1164,10 +1179,17 @@ private final class ChromiumLayoutOwner {
         case .reopenClosed, .restoreArchived:
             let id:UUID
             if request.operation == .reopenClosed {
-                guard let entry = layout.reopenable else { throw ChromiumLayoutFailure(code:"emptyArchive",message:"There are no closed tabs to reopen.") }
+                guard let entry = reopenable(in: layout, window: window) else { throw ChromiumLayoutFailure(code:"emptyArchive",message:"There are no closed tabs to reopen.") }
                 id = entry.id
             } else { id = try request.requiredID() }
-            let restored = try layout.restore(id,into:request.target,fallback:layout.selectedWorkspaceID)
+            // A restored page never lands in a Space of another profile than this window's (the Archive is shared): without
+            // a chosen Space it comes back into this window's Space instead; a chosen Space of another profile is refused.
+            var into = request.target
+            if let entry = layout.archived(id), profileID(of: into ?? landing(of: entry, in: layout)) != windowProfiles[window] {
+                guard into == nil else { throw ChromiumLayoutFailure(code: "profile", message: "That Space uses another profile, so the page opens in that profile's window.") }
+                into = layout.selectedWorkspaceID
+            }
+            let restored = try layout.restore(id,into:into,fallback:layout.selectedWorkspaceID)
             try layout.selectWorkspace(restored.workspaceID)
             resultID = id
         case .closeTab:
@@ -1515,7 +1537,13 @@ private final class ChromiumLayoutOwner {
             return reply
         case .downloadEvent:
             guard let event = request.download else { throw ChromiumLayoutFailure(code: "request", message: "Say which download changed.") }
-            downloads.ledger(isPrivate: event.scope == ChromiumDownloads.privateScope).apply(event)
+            let ledger = downloads.ledger(isPrivate: event.scope == ChromiumDownloads.privateScope)
+            if ledger.takeCancelledRestart(event) {
+                var reply = ChromiumLayoutReply(ok: true)
+                reply.downloadCancel = true
+                return reply
+            }
+            ledger.apply(event)
             return ChromiumLayoutReply(ok: true)
         case .downloadResumable:
             // Never for a private session: its list is memory-only and the engine keeps no history for it.
@@ -2044,6 +2072,8 @@ private struct ChromiumLayoutReply: Encodable {
     var importPreview: ChromiumImportPreview? = nil
     var importReport: ImportReport? = nil
     var bookmarksHTML: String? = nil
+    /// For downloadEvent: the item continues a Retry the person cancelled before it started; the engine cancels it.
+    var downloadCancel: Bool? = nil
     var canReopen:Bool? = nil
     var restoreWindows: Int? = nil
     var restoreProfiles: [UUID]? = nil
@@ -3051,6 +3081,7 @@ public func flareLayoutShowBoostEditor(_ handle: UnsafeMutableRawPointer?, _ url
     return MainActor.assumeIsolated {
         ChromiumBoostsPanel.pickStart = pickStart.map { start in { start() } }
         ChromiumBoostsPanel.pickCancel = pickCancel.map { cancel in { cancel() } }
+        ChromiumBoostsPanel.pickSite = site.description
         return ChromiumBoostsPanel.editSite(site)
     }
 }
