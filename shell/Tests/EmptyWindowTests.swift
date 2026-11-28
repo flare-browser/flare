@@ -84,9 +84,9 @@ func runEmptyWindowTests() {
           "peek: the page behind is clearly blurred and shaded, and the card lifts off it with a deep soft shadow")
     let thin = ewSource("engine/cef-patches/0024-flare-thin-split.patch")
     check(ewSource("engine/cef-patches/series.json").contains("0024-flare-thin-split.patch")
-          && thin.contains("+-  static constexpr int kHandleResizeAxisPadding = 6;") && thin.contains("++  static constexpr int kHandleResizeAxisPadding = 1;")
+          && thin.contains("+-  static constexpr int kHandleResizeAxisPadding = 6;") && thin.contains("++  static constexpr int kHandleResizeAxisPadding = 0;")
           && thin.contains("++  static constexpr int kSplitViewContentInset = 0;") && thin.contains("++constexpr int kSplitViewContentPadding = 0;"),
-          "split: panes fill the page card with a 4 px divider (2 px handle, 1 px each side) and no extra padding")
+          "split: panes fill the page card with a 2 px divider (the 2 px handle, no padding) and no extra padding")
     check(!native.contains("if (selected) [self selectRecord:selected]; else [self newTab:nil];")
           && native.contains("[(NSView*)responder isDescendantOf:page]) [self.window makeFirstResponder:nil];")
           && native.contains("hidden->GetHost()->SendMouseMoveEvent(leave, true);"),

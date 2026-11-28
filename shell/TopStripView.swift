@@ -367,6 +367,18 @@ private struct ChromiumTopStripDragArea: NSViewRepresentable {
 final class ChromiumTopStripHost: PanelHostingView<ChromiumTopStripRoot> {
     let strip: ChromiumTopStripModel
     private var monitor: Any?
+    /// A snapshot that changed nothing the hidden strip draws (another tab's title or loading state, a new tab's row): kept
+    /// here instead of published, since publishing re-ran the strip's views on every page event (about a tenth of the main
+    /// thread while tabs open). Published before anything else reads the strip.
+    private var pending: ChromiumSidebarSnapshot?
+    func flush() { if let pending { self.pending = nil; if strip.page.snapshot != pending { strip.page.snapshot = pending } } }
+    func receive(_ snapshot: ChromiumSidebarSnapshot) {
+        if strip.mode == .hidden, ChromiumTopStripRule.stripView(of: snapshot) == ChromiumTopStripRule.stripView(of: strip.page.snapshot) {
+            pending = snapshot; return
+        }
+        pending = nil
+        if strip.page.snapshot != snapshot { strip.page.snapshot = snapshot }
+    }
     init(context: AnyObject, action: @escaping FlareSidebarAction) {
         strip = ChromiumTopStripModel(page: ChromiumSidebarModel(context: context, action: action))
         super.init(rootView: ChromiumTopStripRoot(strip: strip, model: strip.page))
@@ -374,6 +386,7 @@ final class ChromiumTopStripHost: PanelHostingView<ChromiumTopStripRoot> {
     }
     /// Only the strip takes clicks; everything else falls through to the sidebar's view and the page.
     override func hitTest(_ point: NSPoint) -> NSView? {
+        // No flush: the mode and the Developer Mode bar's frame come from the strip view, which a held snapshot shares.
         takesClick(atSuperviewPoint: point) ? super.hitTest(point) : nil
     }
     /// Whether a point (in the superview's coordinates) is on the strip's bar or Developer Mode bar.
@@ -384,6 +397,7 @@ final class ChromiumTopStripHost: PanelHostingView<ChromiumTopStripRoot> {
         return strip.activeFrame(size: bounds.size)?.contains(spot) == true || strip.developerFrame(size: bounds.size)?.contains(spot) == true
     }
     func apply(sidebar: Double, fullScreen: Bool, covered: Bool) {
+        flush()
         if strip.sidebar != sidebar { strip.sidebar = sidebar }
         if strip.page.windowFrame != sidebar { strip.page.windowFrame = sidebar }
         if strip.fullScreen != fullScreen { strip.fullScreen = fullScreen }
@@ -397,10 +411,11 @@ final class ChromiumTopStripHost: PanelHostingView<ChromiumTopStripRoot> {
         if strip.top != top { strip.top = top }
     }
     /// The page's insets for the views host, refreshing the band first. nil while the sidebar shows.
-    func pageInsets() -> (top: CGFloat, side: CGFloat)? { refreshTop(); return strip.pageInsets }
+    func pageInsets() -> (top: CGFloat, side: CGFloat)? { flush(); refreshTop(); return strip.pageInsets }
     /// Where the standard buttons go: distance from the window's top to their centre line, and the first disc's left edge when
     /// the strip carries them (nil: the sidebar's placement, which CEF gave them). nil in full screen.
     func trafficLights(fullScreen: Bool) -> (center: CGFloat, originX: CGFloat?)? {
+        flush()
         guard let center = ChromiumTopStripRule.lightsCenter(mode: strip.mode, fullScreen: fullScreen) else { return nil }
         return (center, strip.mode == .collapsed ? ChromiumTopStripRule.lightsLeading : nil)
     }
@@ -457,8 +472,8 @@ public func flareTopStripUpdate(_ view: UnsafeMutableRawPointer?, _ bytes: Unsaf
     let nodes = data.range(of: Data("\"splitPanes\"".utf8)) == nil ? [] : (try? JSONDecoder().decode(ChromiumTopStripExtras.self, from: data))?.splitPanes ?? []
     return MainActor.assumeIsolated {
         let host = Unmanaged<ChromiumTopStripHost>.fromOpaque(view).takeUnretainedValue()
-        if host.strip.page.snapshot != snapshot { host.strip.page.snapshot = snapshot }
         if host.strip.nodes != nodes { host.strip.nodes = nodes }
+        host.receive(snapshot)
         host.watchPointer(host.strip.mode.watchesPointer)
         return true
     }
@@ -505,6 +520,7 @@ public func flareTopStripDescribe(_ view: UnsafeMutableRawPointer?) -> UnsafeMut
     guard Thread.isMainThread, let view else { return nil }
     let state: [String: Any] = MainActor.assumeIsolated {
         let host = Unmanaged<ChromiumTopStripHost>.fromOpaque(view).takeUnretainedValue()
+        host.flush()
         let strip = host.strip
         let frame = strip.frame(size: host.bounds.size)
         let width = frame?.width ?? 0

@@ -21,6 +21,17 @@ enum ChromiumTopStripMode: String, Equatable { case hidden, reveal, docked, coll
 }
 
 enum ChromiumTopStripRule {
+    /// The part of a snapshot the strip draws while hidden, and needs to decide whether to show: the layout (mode, theme,
+    /// Developer Mode setting) and the selected page's address (the Developer Mode bar's host). Other pages' rows, titles,
+    /// loading states and identifiers don't show in it; two snapshots with the same view look the same in a hidden strip.
+    static func stripView(of snapshot: ChromiumSidebarSnapshot) -> ChromiumSidebarSnapshot {
+        var view = snapshot
+        let url = snapshot.pages.first { $0.id == snapshot.selected }?.url
+        view.pages = [.init(id: 0, title: "", displayHost: "", url: url, loading: false, canSave: false)]
+        view.selected = 0
+        view.media = nil
+        return view
+    }
     static var height: CGFloat { ChromiumWindowMetrics.barHeight }
     /// The pointer within this distance of the window's top edge (or above it, in the menu bar band) reveals the strip.
     static let revealEdge: CGFloat = 3

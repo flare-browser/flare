@@ -6,7 +6,7 @@ diff --git a/patch/patch.cfg b/patch/patch.cfg
      'name': 'flare_hold_stray_window',
    },
 +  {
-+    # Flare: split panes fill the page card, with a thin 4 px divider and a 1 px outline.
++    # Flare: split panes fill the page card, with a 2 px divider and a 1 px outline.
 +    'name': 'flare_thin_split',
 +  },
  ]
@@ -24,7 +24,7 @@ new file mode 100644
 +  public:
 +-  static constexpr int kHandleResizeAxisPadding = 6;
 +-  static constexpr int kHandleResizeAxisSize = 4;
-++  static constexpr int kHandleResizeAxisPadding = 1;
+++  static constexpr int kHandleResizeAxisPadding = 0;
 ++  static constexpr int kHandleResizeAxisSize = 2;
 + 
 +   DECLARE_CLASS_ELEMENT_IDENTIFIER_VALUE(kMultiContentsResizeAreaElementId);
