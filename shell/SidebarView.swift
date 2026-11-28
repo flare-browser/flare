@@ -1837,7 +1837,7 @@ private struct ChromiumSidebarRowContent: View, Equatable {
             && a.leftSaved == b.leftSaved && a.inSplit == b.inSplit && a.icon === b.icon && a.highlight == b.highlight
             && a.renaming == b.renaming && a.chosen == b.chosen && a.blankWindow == b.blankWindow
     }
-    @StateObject private var hover = Flag()
+    @StateObject private var hover = ChromiumRowHover()
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.colorScheme) private var scheme
     /// False for an internal page that is not available: the caller disables the row, and it then drops to the disabled look.
@@ -1898,7 +1898,7 @@ private struct ChromiumSidebarRowContent: View, Equatable {
         .onHover { hover.on = $0 }
         .sidebarAnimation(FlareMotion.hover,reduced:reduced,value:hover.on)
         .sidebarAnimation(FlareMotion.selection,reduced:reduced,value:selected)
-        .help(isEnabled ? page.title : ChromiumUnavailableRow.help(title:page.title))
+        .modifier(ChromiumRowTooltip(text:isEnabled ? page.title : ChromiumUnavailableRow.help(title:page.title),active:hover.ever))
         .accessibilityLabel(page.title.isEmpty ? "New Tab" : page.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityValue([role, inSplit ? "In split view" : nil, page.unloaded == true ? "Unloaded" : nil, isEnabled ? nil : ChromiumUnavailableRow.value].compactMap { $0 }.joined(separator: ", "))
@@ -2877,6 +2877,21 @@ public func flareSidebarSetSuggestionSource(_ view: UnsafeMutableRawPointer?, _ 
 }
 
 /// The native shell sends one snapshot's bytes to the top strip and then to the sidebar: they are decoded once. Main thread.
+/// A row's hover state. `ever`: the pointer has been over the row at least once.
+@MainActor final class ChromiumRowHover: ObservableObject {
+    @Published var on = false { didSet { if on { ever = true } } }
+    private(set) var ever = false
+}
+/// A row's tooltip, added the first time the pointer is over the row. A tooltip only shows after hovering, so building one
+/// for every row up front (a tooltip bridge per row) was work on each new row, and most rows are never hovered.
+struct ChromiumRowTooltip: ViewModifier {
+    let text: String
+    let active: Bool
+    func body(content: Content) -> some View {
+        if active { content.help(text) } else { content }
+    }
+}
+
 enum ChromiumSnapshotDecoding {
     nonisolated(unsafe) private static var lastData = Data()
     nonisolated(unsafe) private static var lastSnapshot: ChromiumSidebarSnapshot?
