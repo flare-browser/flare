@@ -279,6 +279,9 @@ struct SidebarPageLabel<Icon: View>: View {
             icon()
             Text(SidebarFilterText.attributed(title, filter: highlight)).font(selected ? SidebarMetrics.selectedTitleFont : SidebarMetrics.titleFont).lineLimit(1).truncationMode(.tail)
                 .foregroundStyle(selected ? Color.primary : Color.primary.opacity(SidebarMetrics.titleOpacity))
+                // The row's highlight fades on selection; the title's weight and colour change at once. Animated, the text's
+                // glyphs were interpolated and redrawn on every frame of the fade, most of a tab switch's drawing cost.
+                .animation(nil, value: selected)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

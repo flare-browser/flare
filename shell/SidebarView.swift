@@ -1785,17 +1785,31 @@ enum ChromiumUnavailableRow {
 private struct ChromiumSidebarRow: View {
     let page: ChromiumSidebarSnapshot.Page
     let selected: Bool
-    @ObservedObject var model: ChromiumSidebarModel
-    var directNative = false
-    var role: String? = nil
-    var leftSaved = false
-    var inSplit = false
+    /// Not observed: the parent (which observes the model) builds each row with the values it shows, so a row whose values
+    /// are unchanged is skipped instead of every row re-running on every change of the model.
+    let model: ChromiumSidebarModel
+    let directNative: Bool
+    let role: String?
+    let leftSaved: Bool
+    let inSplit: Bool
+    let icon: NSImage?
+    let highlight: String
+    let renaming: Bool
+    let chosen: Bool
+    let blankWindow: Bool
+    init(page: ChromiumSidebarSnapshot.Page, selected: Bool, model: ChromiumSidebarModel, directNative: Bool = false, role: String? = nil,
+         leftSaved: Bool = false, inSplit: Bool = false) {
+        self.page = page; self.selected = selected; self.model = model; self.directNative = directNative; self.role = role
+        self.leftSaved = leftSaved; self.inSplit = inSplit
+        icon = model.favicon(page.url)
+        highlight = model.sidebarFilter
+        renaming = page.record != nil && !directNative && model.renamingTab == page.record
+        chosen = !directNative && page.record.map(model.multi.contains) == true
+        blankWindow = model.snapshot.isBlank == true
+    }
     var body: some View {
         ChromiumSidebarRowContent(page:page,selected:selected,model:model,directNative:directNative,role:role,leftSaved:leftSaved,inSplit:inSplit,
-            icon:model.favicon(page.url),highlight:model.sidebarFilter,
-            renaming:page.record != nil && !directNative && model.renamingTab == page.record,
-            chosen:!directNative && page.record.map(model.multi.contains) == true,
-            blankWindow:model.snapshot.isBlank == true)
+            icon:icon,highlight:highlight,renaming:renaming,chosen:chosen,blankWindow:blankWindow)
             .equatable()
     }
 }
@@ -2113,7 +2127,7 @@ private struct ChromiumWorkspaceContent: View {
         case .tab(let id):
             if let page = lookup.tabs[id] {
                 recordRow(page.id,title:ChromiumTabRename.shownTitle(custom:page.customTitle,live:model.livePage(page.id)?.title,stored:page.title),url:page.url)
-                    .modifier(ChromiumTabReorder(model:model,record:page.id,saved:{ workspace.selectableIDs.contains($0) }))
+                    .modifier(ChromiumTabReorder(model:model,record:page.id,selectable:lookup.selectable))
             }
         }
     }
@@ -2289,7 +2303,8 @@ private struct ChromiumFolderRow: View {
 /// of a tab splits, a folder's center drops into it, and holding Option copies the page instead of moving it. Uses
 /// `dropDestination`: an `onDrop` delegate on a drag source stops the drag from starting on macOS.
 struct ChromiumRowDrop: ViewModifier {
-    @ObservedObject var model: ChromiumSidebarModel
+    /// Not observed: read when dropping and while targeted (the accent); its own state redraws the outline.
+    let model: ChromiumSidebarModel
     let record: UUID
     var height: CGFloat = SidebarMetrics.rowHeight
     var folder = false
@@ -2346,10 +2361,13 @@ struct ChromiumRowDrop: ViewModifier {
 
 /// An open tab row: draggable, and a drop target through `ChromiumRowDrop`.
 private struct ChromiumTabReorder: ViewModifier {
-    @ObservedObject var model: ChromiumSidebarModel
+    /// Not observed (see `ChromiumSidebarRow`); the model is read for actions and the drag preview only.
+    let model: ChromiumSidebarModel
     let record: UUID
-    /// Whether a dragged id is a page of this Space at all; pinned pages and Favorites dropped here become open tabs.
-    let saved: (UUID) -> Bool
+    /// The pages of this Space a dragged id may be; pinned pages and Favorites dropped here become open tabs. A set, not a
+    /// closure, so an unchanged row compares equal and is skipped.
+    let selectable: Set<UUID>
+    private func saved(_ id: UUID) -> Bool { selectable.contains(id) }
     func body(content: Content) -> some View {
         content
             .draggable(model.spaceDragToken(record)) {
