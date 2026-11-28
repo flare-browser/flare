@@ -15,7 +15,7 @@ digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 assert digest == Path(str(archive) + '.sha256').read_text().split()[0], 'Source checksum mismatch.'
 info = plistlib.loads((root / 'Resources/Info.plist').read_bytes())
 prefix = 'Flare-' + info['CFBundleShortVersionString']
-allowed = {'Sources','Tests','Tools','Resources','engine','shell','docs','.github','README.md','LICENSE','THIRD_PARTY_NOTICES.md','CONTRIBUTING.md','SECURITY.md','.gitignore','.gitattributes'}
+allowed = {'App','Sources','Tests','Tools','Resources','Chromium','docs','.github','README.md','LICENSE','THIRD_PARTY_NOTICES.md','CONTRIBUTING.md','SECURITY.md','.gitignore','.gitattributes'}
 files = set()
 with tarfile.open(archive) as package:
     for member in package.getmembers():

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 def load_patch_series(root):
-    directory = Path(root) / 'engine/cef-patches'
+    directory = Path(root) / 'Chromium/cef-patches'
     data = json.loads((directory / 'series.json').read_text())
     if not isinstance(data, dict) or type(data.get('version')) is not int or data['version'] != 1:
         raise ValueError('Unsupported CEF patch series version')

@@ -8,10 +8,10 @@ Install Apple's Command Line Tools. Run the checks from the repository root:
 
 ```sh
 ./Tools/test-core.sh
-./Tools/test-chromium-layout.sh
+./Tools/test-app.sh
 ```
 
-The shell build is described in [README.md](README.md#build) and [shell/README.md](shell/README.md).
+The shell build is described in [README.md](README.md#build) and [App/README.md](App/README.md).
 
 Use a separate `FLARE_DATA_DIR` for interactive work.
 Never use a contributor's daily browsing profile as test data.
@@ -21,11 +21,11 @@ The main directories are:
 | Directory | Responsibility |
 |---|---|
 | `Sources/Core` | Documents, validation, transfer formats, and domain rules |
-| `Sources/Engine` | Page ownership, persistence, and workflows |
-| `Sources/App` | Shared UI pieces used by the Chromium shell |
-| `shell` | Native Chromium shell (Swift, Objective-C++, CMake) and its tests |
-| `engine` | CEF patch series, lock files, and engine tests |
-| `Tests` | State, persistence, malformed-input, and loopback integration checks |
+| `Sources/Models` | Page ownership, persistence, and workflows |
+| `Sources/UI` | Shared SwiftUI pieces used by the app |
+| `App` | The macOS app (Swift, Objective-C++, CMake), grouped by area |
+| `Chromium` | CEF patch series, lock files, and engine tests |
+| `Tests` | `Core`: state, persistence and malformed-input checks; `App`: layout bridge and UI rules |
 | `Tools` | Build, test, smoke, and source-packaging scripts |
 | `Resources` | Bundle metadata used by tests and release checks |
 

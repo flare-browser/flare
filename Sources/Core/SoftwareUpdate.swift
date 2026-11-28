@@ -4,7 +4,7 @@ import Foundation
 // Software updates without a server of Flare's own. The website's `downloads/release.json` is the feed and names the
 // release ZIP (on the website, or attached to a GitHub release of the website's repository). A release is trusted only
 // when its Ed25519 signature verifies against the public key built into this app; the private key stays on the
-// maintainer's Mac. Pure logic only: fetching and installing live in `shell/SoftwareUpdater.swift`.
+// maintainer's Mac. Pure logic only: fetching and installing live in `App/Services/SoftwareUpdater.swift`.
 
 /// What `release.json` says about the current build. Unknown fields are ignored.
 struct UpdateManifest: Codable, Equatable {

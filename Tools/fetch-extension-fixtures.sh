@@ -10,7 +10,7 @@ import hashlib, json, os, shutil, stat, subprocess, tempfile, zipfile
 root = Path.cwd()
 cache = root / 'build/dependencies/extensions'
 cache.mkdir(parents=True, exist_ok=True)
-for item in json.loads((root/'engine/extension-fixtures.lock.json').read_text())['extensions']:
+for item in json.loads((root/'Chromium/extension-fixtures.lock.json').read_text())['extensions']:
     stem = item['id']+'-'+item['version']
     archive = cache/(stem+'.zip')
     if not archive.exists():

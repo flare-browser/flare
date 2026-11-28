@@ -4,10 +4,10 @@ Run checks from the repository root on macOS with Command Line Tools installed.
 
 | Command | Coverage |
 |---|---|
-| `Tools/test-core.sh` | Engine-neutral domain rules, persistence, and pure logic for the Core and Engine files the Chromium app compiles (Sources/Core, Sources/Engine, Tests); headless, no browser engine |
-| `Tools/test-chromium-layout.sh` | Shell layout bridge and shell tests (`shell/Tests`), headless |
-| `Tools/test-chromium-nested-layout.sh` | Nested split engine model and ABI against a patched source tree |
-| `Tools/chromium-smoke.mjs` | Windowed runtime smoke suite for the packaged shell (opens the app) |
+| `Tools/test-core.sh` | Engine-neutral domain rules, persistence, and pure logic for the Core and Engine files the Chromium app compiles (Sources/Core, Sources/Models, Tests); headless, no browser engine |
+| `Tools/test-app.sh` | Shell layout bridge and shell tests (`Tests/App`), headless |
+| `Tools/test-nested-layout.sh` | Nested split engine model and ABI against a patched source tree |
+| `Tools/smoke.mjs` | Windowed runtime smoke suite for the packaged shell (opens the app) |
 
 `Tools/test-core.sh` passes 1,535 checks after the WebKit-era sources and the tests that only exercised them were removed.
 The removed WebKit-backed integration tests (tabs, splits, Peek, logins, autofill, native extensions, downloads) have no replacement in the core suite; the Chromium shell and engine suites above cover the shell.

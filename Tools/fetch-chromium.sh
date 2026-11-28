@@ -7,7 +7,7 @@ python3 - <<'PY'
 from pathlib import Path
 import hashlib, json, os, subprocess, tarfile, tempfile
 root = Path.cwd()
-lock = json.loads((root / 'engine/cef.lock.json').read_text())
+lock = json.loads((root / 'Chromium/cef.lock.json').read_text())
 destination = root / 'build/dependencies'
 destination.mkdir(parents=True, exist_ok=True)
 archive = destination / lock['archive']

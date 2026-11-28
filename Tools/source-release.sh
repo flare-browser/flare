@@ -25,12 +25,12 @@ for directory in Sources Tests Tools; do
     exit 1
   fi
 done
-unexpected_shell="$(find shell -type f ! -name '*.mm' ! -name '*.cc' ! -name '*.swift' ! -name '*.h' ! -name '*.json' ! -name '*.plist.in' ! -name 'CMakeLists.txt' ! -name 'README.md' ! -name '.DS_Store' ! -name '._*' -print -quit)"
-if [ -n "$unexpected_shell" ]; then
-  echo "Review new shell source assets before packaging." >&2
+unexpected_app="$(find App -type f ! -name '*.mm' ! -name '*.cc' ! -name '*.swift' ! -name '*.h' ! -name '*.json' ! -name '*.plist.in' ! -name 'CMakeLists.txt' ! -name 'README.md' ! -name '.DS_Store' ! -name '._*' -print -quit)"
+if [ -n "$unexpected_app" ]; then
+  echo "Review new App source assets before packaging." >&2
   exit 1
 fi
-unexpected_engine="$(find engine -type f ! -name '*.patch' ! -name '*.cc' ! -name '*.json' ! -path 'engine/licenses/*.txt' ! -name 'README.md' ! -name '.DS_Store' ! -name '._*' -print -quit)"
+unexpected_engine="$(find Chromium -type f ! -name '*.patch' ! -name '*.cc' ! -name '*.json' ! -path 'Chromium/licenses/*.txt' ! -name 'README.md' ! -name '.DS_Store' ! -name '._*' -print -quit)"
 if [ -n "$unexpected_engine" ]; then
   echo "Review new engine assets before packaging." >&2
   exit 1
@@ -40,7 +40,7 @@ if [ -n "$unexpected_resource" ]; then
   echo "Review new resource assets and their provenance before source packaging." >&2
   exit 1
 fi
-for entry in Sources Tests Tools Resources engine shell docs .github README.md LICENSE THIRD_PARTY_NOTICES.md CONTRIBUTING.md SECURITY.md .gitignore .gitattributes; do
+for entry in App Sources Tests Tools Resources Chromium docs .github README.md LICENSE THIRD_PARTY_NOTICES.md CONTRIBUTING.md SECURITY.md .gitignore .gitattributes; do
   [ -e "$entry" ] || { echo "Missing release input: $entry" >&2; exit 1; }
   if [ -L "$entry" ] || { [ -d "$entry" ] && [ -n "$(find "$entry" -type l -print -quit)" ]; }; then
     echo "Source packages cannot contain symbolic links." >&2

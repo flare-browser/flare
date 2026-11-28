@@ -15,7 +15,7 @@ if sys.argv[1:] == ['--list']:
     print('\n'.join(str(patch) for patch in patches))
     sys.exit(0)
 cef = Path(sys.argv[1]).resolve()
-lock = json.loads((root / 'engine/cef.lock.json').read_text())
+lock = json.loads((root / 'Chromium/cef.lock.json').read_text())
 match = re.fullmatch(r'\d+\.\d+\.\d+\+g([0-9a-f]{7,40})\+chromium-\d+\.\d+\.(\d+)\.\d+', lock['version'])
 if not match:
     sys.exit('Invalid CEF lock version')

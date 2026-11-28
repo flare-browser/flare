@@ -7,7 +7,7 @@ flare=${0:A:h:h}
 cd $flare
 build=${FLARE_CEF_BUILD_DIR:-$HOME/flare-cef-build}
 min_free_gb=${FLARE_CEF_MIN_FREE_GB:-90}
-identity=(${(f)"$(python3 -c 'import json,re; v=json.load(open("engine/cef.lock.json"))["version"]; m=re.fullmatch(r"\d+\.\d+\.\d+\+g([0-9a-f]{7,40})\+chromium-\d+\.\d+\.(\d+)\.\d+",v); assert m, "Invalid CEF lock version"; print(m.group(1)); print(m.group(2))')"})
+identity=(${(f)"$(python3 -c 'import json,re; v=json.load(open("Chromium/cef.lock.json"))["version"]; m=re.fullmatch(r"\d+\.\d+\.\d+\+g([0-9a-f]{7,40})\+chromium-\d+\.\d+\.(\d+)\.\d+",v); assert m, "Invalid CEF lock version"; print(m.group(1)); print(m.group(2))')"})
 commit=$identity[1]
 branch=$identity[2]
 
@@ -27,9 +27,9 @@ if (( free_gb < min_free_gb )); then
 fi
 
 automate=$build/automate-git-$commit.py
-cef=$build/chromium/src/cef
-if [[ -e $build/chromium ]]; then
-  [[ -d $cef/.git ]] || { print -u2 "Incomplete or unfamiliar checkout at $build/chromium; inspect it or choose a new build directory."; exit 2; }
+cef=$build/app/src/cef
+if [[ -e $build/app ]]; then
+  [[ -d $cef/.git ]] || { print -u2 "Incomplete or unfamiliar checkout at $build/app; inspect it or choose a new build directory."; exit 2; }
   python3 $flare/Tools/apply-cef-patches.py $cef
 fi
 [[ -f $automate ]] || curl -fsSL -o $automate \
@@ -49,7 +49,7 @@ common=(--download-dir=$build --branch=$branch --checkout=$commit --arm64-build 
 [[ $GN_DEFINES == *symbol_level=0* ]] && common+=(--no-distrib-symbols)
 
 # Never run the updating fetch over an existing checkout. Resume only after verifying it.
-if [[ ! -e $build/chromium ]]; then
+if [[ ! -e $build/app ]]; then
   python3 $automate $common --no-build --no-distrib
   python3 $flare/Tools/apply-cef-patches.py $cef
 fi
@@ -57,14 +57,14 @@ fi
 # 3. Build and package without updating (an update would discard the patches).
 python3 $automate $common --no-update --force-build --minimal-distrib
 
-version=$(python3 -c 'import json; print(json.load(open("engine/cef.lock.json"))["version"])')
+version=$(python3 -c 'import json; print(json.load(open("Chromium/cef.lock.json"))["version"])')
 dist=$cef/binary_distrib/cef_binary_${version}_macosarm64_minimal
 [[ -d $dist && -d ${dist%_minimal} ]] || { print -u2 "Expected locked distributions not found: $dist"; exit 1; }
 grep -Fxq "#define CEF_VERSION \"$version\"" "${dist%_minimal}/include/cef_version.h" || { print -u2 "Built distribution version differs from lock"; exit 1; }
-# Marks the distributions as Flare's patched CEF; Tools/build-chromium.sh then makes single-window mode the default.
+# Marks the distributions as Flare's patched CEF; Tools/build-app.sh then makes single-window mode the default.
 patches=(${(f)"$(python3 $flare/Tools/apply-cef-patches.py --list)"})
 for folder in ${dist%_minimal} $dist; do
   [[ -d $folder ]] && print -l ${patches:t} > $folder/FLARE_CEF_PATCHES
 done
 print "Patched CEF: $dist"
-print "Build Flare with it: CEF_ROOT=\"${dist%_minimal}\" FLARE_CHROMIUM_BUILD_DIR=$flare/build/chromium-patched Tools/build-chromium.sh"
+print "Build Flare with it: CEF_ROOT=\"${dist%_minimal}\" FLARE_BUILD_DIR=$flare/build/app-patched Tools/build-app.sh"

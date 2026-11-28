@@ -27,7 +27,7 @@ jobs:
       - name: Core and shell layout tests
         run: |
           ./Tools/test-core.sh
-          ./Tools/test-chromium-layout.sh
+          ./Tools/test-app.sh
       - name: Package and verify public source
         run: |
           ./Tools/source-release.sh

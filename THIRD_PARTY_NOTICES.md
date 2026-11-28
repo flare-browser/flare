@@ -33,8 +33,8 @@ An engine change that bundles Chromium or another runtime requires its own depen
 
 ## Optional Chromium preview
 
-The separate `FlareChromium.app` target bundles the Chromium Embedded Framework
-distribution pinned in `engine/cef.lock.json`. It is not covered by Flare's MIT
+The separate `Flare.app` target bundles the Chromium Embedded Framework
+distribution pinned in `Chromium/cef.lock.json`. It is not covered by Flare's MIT
 license. CEF's BSD license is copied into the preview's Resources directory as
 `CEF-LICENSE.txt`. Chromium's embedded third-party acknowledgements remain
 available at `chrome://credits`; its framework resources must be retained.
@@ -43,11 +43,11 @@ binaries.
 
 ## Engine patches
 
-`engine/cef-patches/` modifies the Chromium Embedded Framework and Chromium source. Each patch is a change to
+`Chromium/cef-patches/` modifies the Chromium Embedded Framework and Chromium source. Each patch is a change to
 files distributed under those projects' BSD-style licenses, and the changed files remain under those licenses:
 
-- CEF: `engine/licenses/CEF-LICENSE.txt` (Copyright Marshall A. Greenblatt; BSD 3-Clause style).
-- Chromium: `engine/licenses/Chromium-LICENSE.txt` (Copyright The Chromium Authors; BSD 3-Clause style).
+- CEF: `Chromium/licenses/CEF-LICENSE.txt` (Copyright Marshall A. Greenblatt; BSD 3-Clause style).
+- Chromium: `Chromium/licenses/Chromium-LICENSE.txt` (Copyright The Chromium Authors; BSD 3-Clause style).
 
 New files added by the patches carry the same BSD-style terms so they can be merged upstream. Flare's own shell
-code outside `engine/cef-patches/` is MIT-licensed.
+code outside `Chromium/cef-patches/` is MIT-licensed.

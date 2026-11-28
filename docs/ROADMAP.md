@@ -7,7 +7,7 @@ Flare is an early preview built on CEF (Chromium). It is not a production-certif
 | Area | Work |
 |---|---|
 | Distribution | Developer ID signing, notarization and signed auto-updates. Today's builds are ad-hoc signed, so macOS asks for the Keychain password again after each rebuild. |
-| Engine | Publish a reproducible way to build the patched CEF (`engine/cef-patches`) or a prebuilt engine download. |
+| Engine | Publish a reproducible way to build the patched CEF (`Chromium/cef-patches`) or a prebuilt engine download. |
 | Reliability | Pass the [manual smoke checklist](SMOKE-CHECKLIST.md) (new tab, search, close/reopen, Spaces, split, find, downloads, sign-in) on every build. |
 | First run | One-step import from Chrome and Safari. |
 

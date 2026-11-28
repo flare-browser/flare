@@ -1,22 +1,19 @@
 # Flare
 
 A native macOS browser with Spaces, pinned tabs, split views, and optional AI Powerups you connect to your own model or API key.
-Flare's shell is Swift, AppKit and Objective-C++ on the Chromium Embedded Framework (CEF) with a small
-patch series (`engine/`). This is an early preview: expect rough edges.
+Flare is Swift, AppKit and Objective-C++ on the Chromium Embedded Framework (CEF) with a small
+patch series (`Chromium/`).
 
-Flare's shared Swift lives in
-`Sources/Core`, `Sources/Engine` and the shared part of `Sources/App`.
-
-[License](LICENSE) · [Contributing](CONTRIBUTING.md) · [Testing](docs/TESTING.md) · [Roadmap](docs/ROADMAP.md) · [Shell notes](shell/README.md)
+[License](LICENSE) · [Contributing](CONTRIBUTING.md) · [Testing](docs/TESTING.md) · [Roadmap](docs/ROADMAP.md) · [App notes](App/README.md)
 
 ## Layout
 
 | Directory | Contents |
 |---|---|
-| `engine/` | CEF patch series (`cef-patches/`), CEF and extension-fixture lock files, engine tests |
-| `shell/` | Native Chromium shell: Swift and Objective-C++ host, panels, CMake project, shell tests |
-| `Sources/` | Shared Swift: `Core` (domain rules), `Engine` (models and workflows), `App` (shared UI pieces) |
-| `Tests/` | Core test suite |
+| `App/` | The macOS app: CMake project, Objective-C++ host (`Host/`), the Swift layout bridge (`Bridge/`), and the UI by area (`Sidebar/`, `TopStrip/`, `Library/`, `Settings/`, `Panels/`, `Boosts/`, `Spaces/`, `Pages/`, `Services/`) |
+| `Sources/` | Shared Swift: `Core` (domain rules and documents), `Models` (observable models and workflows), `UI` (shared SwiftUI pieces) |
+| `Chromium/` | CEF patch series (`cef-patches/`), CEF and extension-fixture lock files, engine tests, licenses |
+| `Tests/` | `Core` (headless domain suite, `Tools/test-core.sh`) and `App` (layout bridge and app suite, `Tools/test-app.sh`) |
 | `Tools/` | Build, test, package and smoke scripts |
 | `docs/` | Public documentation |
 
@@ -48,11 +45,11 @@ With GitHub CLI access to this repository you can also install a release from a 
 
 Use an Apple Silicon Mac with macOS 13 or later, Apple's Command Line Tools, CMake 3.21 or newer, Python 3 and ripgrep.
 The scripts do not install or upgrade these tools. Building the patched engine takes hours and a lot of disk;
-see [shell/README.md](shell/README.md#build) for the stock-CEF and patched-CEF builds.
+see [App/README.md](App/README.md#build) for the stock-CEF and patched-CEF builds.
 
 ```sh
 ./Tools/fetch-chromium.sh                 # stock CEF distribution into build/dependencies
-CEF_ROOT=<CEF distribution> ./Tools/build-chromium.sh
+CEF_ROOT=<CEF distribution> ./Tools/build-app.sh
 ```
 
 The app is signed locally with an ad-hoc signature. It is not notarized.
@@ -105,7 +102,7 @@ Flare stores its documents in `~/Library/Application Support/Flare/`.
 Use `FLARE_DATA_DIR` for an isolated development profile:
 
 ```sh
-FLARE_DATA_DIR=/tmp/flare-development "build/Flare.app/Contents/MacOS/FlareChromium"
+FLARE_DATA_DIR=/tmp/flare-development "build/Flare.app/Contents/MacOS/Flare"
 ```
 
 Browsing, search, enabled suggestions, and linked-page previews can make network requests.
@@ -119,8 +116,8 @@ Exports contain browsing data in plain text. They exclude cookies, passwords, an
 ## Test
 
 ```sh
-./Tools/test-core.sh                  # Sources/Core + Sources/Engine + Tests, headless
-./Tools/test-chromium-layout.sh       # shell layout bridge and shell tests, headless
+./Tools/test-core.sh                  # Sources/Core + Sources/Models + Tests, headless
+./Tools/test-app.sh       # shell layout bridge and shell tests, headless
 ```
 
 Tests use temporary data and loopback fixtures. They do not establish complete native or website compatibility.
