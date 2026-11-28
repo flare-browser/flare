@@ -508,11 +508,15 @@ private final class ChromiumLayoutOwner {
         case .unreadable(let reason): loadProblem = reason
         }
         // Tab activity and page titles are saved a moment later on a background queue; quitting writes what is waiting.
-        terminationObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [store] _ in
+        terminationObserver = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [store, weak self] _ in
             store.flush()
+            if let self { for selection in self.selectionStores.values { selection.flush() } }
         }
     }
-    deinit { if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) } }
+    deinit {
+        if let terminationObserver { NotificationCenter.default.removeObserver(terminationObserver) }
+        for selection in selectionStores.values { selection.flush() }
+    }
     private var terminationObserver: NSObjectProtocol?
 
     /// Moves every other window whose selected Space is gone to `fallback` and saves it. A save that fails keeps the
@@ -535,7 +539,7 @@ private final class ChromiumLayoutOwner {
         selectionStores[id] = store
         return store
     }
-    private var selectionStores: [UUID: DocumentStore<WindowSelectionDocument>] = [:]
+    var selectionStores: [UUID: DocumentStore<WindowSelectionDocument>] = [:]
 
     func execute(_ request: ChromiumLayoutRequest) throws -> ChromiumLayoutReply {
         if let loadProblem { throw ChromiumLayoutFailure(code: "unreadable", message: "The shared layout cannot be read: \(loadProblem). The original file was not changed.") }
@@ -587,6 +591,8 @@ private final class ChromiumLayoutOwner {
                 guard windows.count < WindowDocument.maxWindows else { throw ChromiumLayoutFailure(code: "capacity", message: "Close a browser window before opening another.") }
                 let initial: WindowSelectionDocument
                 let needsSelectionSave: Bool
+                // A deferred selection write (tab or Space switch) is newer than the file.
+                selectionStore(window).flush()
                 switch selectionStore(window).load() {
                 case .none: initial = WindowSelectionDocument(model: document.layout); needsSelectionSave = true
                 case .loaded(let value): initial = value; needsSelectionSave = false
@@ -604,7 +610,7 @@ private final class ChromiumLayoutOwner {
         }
         if let reply = try boostReply(request) { return reply }
         if let reply = try idleReply(request) { return reply }
-        if request.operation == .saveWindowSession { try saveWindowSession(frames: request.frames ?? [:]); return ChromiumLayoutReply(ok: true) }
+        if request.operation == .saveWindowSession { for selection in selectionStores.values { selection.flush() }; try saveWindowSession(frames: request.frames ?? [:]); return ChromiumLayoutReply(ok: true) }
         guard let selection = windows[window] else { throw ChromiumLayoutFailure(code: "window", message: "Open this window before changing its layout.") }
         if request.operation == .closeWindow {
             store.flush()
@@ -1183,7 +1189,11 @@ private final class ChromiumLayoutOwner {
         }
         let nextSelection = request.operation.editsWorkspaceAppearance || (request.operation == .createTab && request.select == false) ? selection : WindowSelectionDocument(model: layout)
         if request.operation == .selectWorkspace || request.operation == .selectTab {
-            try selectionStore(window).save(nextSelection)
+            // A tab switch (the most frequent action) writes the window's selection a moment later on a background queue, as
+            // the shared document's activity times are; quitting, saving the session and closing the window write what is
+            // waiting. A Space switch still saves at once, and is refused when that save fails.
+            if request.operation == .selectTab { selectionStore(window).saveSoon(nextSelection) }
+            else { try selectionStore(window).save(nextSelection) }
             windows[window] = nextSelection
             if request.operation == .selectTab {
                 do { try followExpansion(from: selection.projecting(document.layout), to: layout) }
@@ -1215,7 +1225,7 @@ private final class ChromiumLayoutOwner {
             if request.operation == .deleteWorkspace { reconcileOtherWindows(except: window, fallback: nextSelection.workspace) }
             // updateTab (a page's new title or address) is marked so windows can redraw without a full reconciliation.
             NotificationCenter.default.post(name:NSNotification.Name("FlareChromiumLayoutDidChange"),object:nil,
-                                            userInfo: request.operation == .updateTab ? ["metadata": true] : nil)
+                                            userInfo: request.operation == .updateTab ? ["metadata": true, "window": window.uuidString] : nil)
             windows[window] = nextSelection
             do { if nextSelection != selection { try selectionStore(window).save(nextSelection) } }
             catch {
@@ -2432,6 +2442,22 @@ enum FlarePerfCounters {
         counts[Int(kind.rawValue)] += 1; nanos[Int(kind.rawValue)] += ns; replyBytes += bytes
     }
 }
+
+/// Counts layout changes other than a page's new title or address (`metadata`), synchronously as each is announced: the
+/// native shell keeps answers that only such a change can alter (which Space each page is in) until it moves.
+enum FlareLayoutGeneration {
+    nonisolated(unsafe) static var value: UInt64 = 0
+    nonisolated(unsafe) private static var observer: NSObjectProtocol?
+    static func start() {
+        guard observer == nil else { return }
+        observer = NotificationCenter.default.addObserver(forName: Notification.Name("FlareChromiumLayoutDidChange"), object: nil, queue: nil) { note in
+            if (note.userInfo?["metadata"] as? Bool) != true { value &+= 1 }
+        }
+    }
+}
+
+@_cdecl("FlareLayoutGenerationValue")
+public func flareLayoutGenerationValue() -> UInt64 { FlareLayoutGeneration.start(); return FlareLayoutGeneration.value }
 
 @_cdecl("FlarePerfCount")
 public func flarePerfCount(_ counter: Int32, _ nanoseconds: UInt64) {

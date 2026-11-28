@@ -3055,7 +3055,7 @@ private struct ChromiumSpacePager: View {
             WorkspaceSwipePager(model:model.gesture,spaces:layout.spaces.map(\.id),selection:layout.workspace.id) { index in
                 let id = layout.spaces[index].id
                 if id == layout.workspace.id { ChromiumWorkspaceContent(model:model,layout:layout) }
-                else if let preview = layout.neighbors.first(where:{$0.id == id}) { ChromiumSpacePreviewView(preview:preview,model:model) }
+                else if let preview = layout.neighbors.first(where:{$0.id == id}) { ChromiumSpacePreviewView(preview:preview,model:model,iconRevision:model.faviconRevision).equatable() }
             }
             .background(WorkspaceSwipeRegion(model:model.gesture,isEnabled:{ [weak model = model] in
                 guard let model else { return false }
@@ -3318,9 +3318,13 @@ private struct ChromiumSpacePill: View {
     }
 }
 
-private struct ChromiumSpacePreviewView: View {
+/// A neighbouring Space drawn for the swipe. It reads the model only for icons: it is redrawn when its own preview or the
+/// icons change, not on every page event of the shown Space (a title change redrew every neighbour).
+private struct ChromiumSpacePreviewView: View, Equatable {
     let preview:ChromiumSpacePreview
-    @ObservedObject var model:ChromiumSidebarModel
+    let model:ChromiumSidebarModel
+    let iconRevision:Int
+    static func == (a: Self, b: Self) -> Bool { a.preview == b.preview && a.model === b.model && a.iconRevision == b.iconRevision }
     var body:some View {
         VStack(spacing:8) {
             if !preview.favorites.isEmpty {

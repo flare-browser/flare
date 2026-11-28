@@ -125,7 +125,7 @@ std::map<int, double> lastShown;
 std::vector<CefRefPtr<CefBrowser>>* creationCollector = nullptr;
 // metadataOnly: only saved page titles or addresses changed (every navigation); the windows redraw their sidebars but skip
 // the per-page and split reconciliation a structural change needs.
-void ScheduleWorkspaceRefresh(bool metadataOnly = false);
+void ScheduleWorkspaceRefresh(bool metadataOnly = false, NSString* origin = nil);
 // Flare's blank-page loads use chrome://new-tab-page/ (chrome://newtab/ is refused for non-regular profile types and logs an
 // error). Both spellings, and the untrusted frame's, still mean a blank tab when a page reports its address.
 static BOOL IsNewTabAddress(NSString* url) {
@@ -885,8 +885,20 @@ static void BoostPickBrowserClosed(int identifier);
     for (const auto& browser : browsers_) {
       if (NSString* record = pageRecords[@(browser->GetIdentifier())]) [records addObject:record];
     }
-    if (records.count)
-      pageWorkspaces = [self layout:@"pageWorkspaces" fields:@{@"ids":records}][@"pageWorkspaces"];
+    if (records.count) {
+      // Which Space each page is in changes only with a structural layout change, never with a title or address (every
+      // refresh of a page event): answers are kept until the layout's generation moves.
+      static NSMutableDictionary<NSString*, NSDictionary*>* cache;
+      static uint64_t cacheGeneration = UINT64_MAX;
+      const uint64_t generation = FlareLayoutGenerationValue();
+      if (!cache || generation != cacheGeneration || cache.count > 64) { cache = [NSMutableDictionary dictionary]; cacheGeneration = generation; }
+      NSString* key = [records componentsJoinedByString:@","];
+      pageWorkspaces = cache[key];
+      if (!pageWorkspaces) {
+        pageWorkspaces = [self layout:@"pageWorkspaces" fields:@{@"ids":records}][@"pageWorkspaces"];
+        if ([pageWorkspaces isKindOfClass:NSDictionary.class]) cache[key] = pageWorkspaces;
+      }
+    }
   }
   NSString* currentWorkspace = self.workspaceReply[@"workspace"];
   NSMutableArray* rows = [NSMutableArray array];
@@ -2229,7 +2241,7 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
     NSDictionary* metadata = @{@"url":url,@"title":title};
     if (![lastMetadata[key] isEqual:metadata]) {
       NSDictionary* updated = [self layout:@"updateTab" fields:@{@"id":record,@"url":url,@"title":title}];
-      if ([updated[@"ok"] boolValue]) { lastMetadata[key] = metadata; ScheduleWorkspaceRefresh(true); }
+      if ([updated[@"ok"] boolValue]) { lastMetadata[key] = metadata; ScheduleWorkspaceRefresh(true, self.layoutWindow); }
     }
   }
 }
@@ -3087,6 +3099,10 @@ NSValue* Key(NSWindow* window) { return [NSValue valueWithNonretainedObject:wind
 bool workspaceRefreshScheduled = false;
 // A structural change is waiting: the scheduled refresh also reconciles pages and splits.
 bool workspaceRefreshFull = false;
+// The windows whose own page changed title or address since the last refresh (metadataUnknown: one change named none).
+// A window whose open page changed already shows the live title; it needs no new snapshot for its own change.
+NSMutableSet<NSString*>* metadataOrigins;
+bool metadataUnknown = false;
 // Windows whose layout snapshot was skipped while hidden or minimized; they refresh when shown, key or deminiaturized.
 NSMutableSet<NSValue*>* staleWorkspaceWindows;
 bool WorkspaceWindowVisible(FlareNativeShell* shell) {
@@ -3101,20 +3117,28 @@ void RefreshWorkspaceIfStale(NSWindow* window) {
   [staleWorkspaceWindows removeObject:key];
   [shell refreshWorkspace];
 }
-void ScheduleWorkspaceRefresh(bool metadataOnly) {
+void ScheduleWorkspaceRefresh(bool metadataOnly, NSString* origin) {
   if (!metadataOnly) workspaceRefreshFull = true;
+  else if (origin) { if (!metadataOrigins) metadataOrigins = [NSMutableSet set]; [metadataOrigins addObject:origin]; }
+  else metadataUnknown = true;
   if (!active || workspaceRefreshScheduled || !layoutConnection) return;
   workspaceRefreshScheduled = true;
   dispatch_async(dispatch_get_main_queue(), ^{
     workspaceRefreshScheduled = false;
     const bool full = workspaceRefreshFull;
     workspaceRefreshFull = false;
+    NSSet<NSString*>* origins = [metadataOrigins copy];
+    const bool unknown = metadataUnknown;
+    [metadataOrigins removeAllObjects]; metadataUnknown = false;
     if (!active || !layoutConnection) return;
     if (!staleWorkspaceWindows) staleWorkspaceWindows = [NSMutableSet set];
     for (NSValue* key in shells.allKeys) {
       FlareNativeShell* shell = shells[key];
       if (!shell) continue;
       if (full) [shell reconcileMissingPages];
+      // Only its own pages' titles or addresses changed: the page event already redrew it with the live values.
+      const bool ownMetadataOnly = !full && !unknown && origins.count == 1 && shell.layoutWindow && [origins containsObject:shell.layoutWindow];
+      if (ownMetadataOnly) continue;
       if (WorkspaceWindowVisible(shell)) { [staleWorkspaceWindows removeObject:key]; [shell refreshWorkspace]; }
       else [staleWorkspaceWindows addObject:key];
       if (full) { [shell reconcileNativeSplits]; [shell restoreRequestedSplit]; [shell reconcilePendingSplit]; }
@@ -3129,7 +3153,8 @@ void ObserveNativeTransfers() {
   [observations addObject:[NSNotificationCenter.defaultCenter addObserverForName:@"FlareChromiumLayoutDidChange" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification* change) {
     // A page's new title or address (every navigation) changes no theme, Space or split.
     const bool metadata = [change.userInfo[@"metadata"] boolValue];
-    ScheduleWorkspaceRefresh(metadata);
+    NSString* origin = [change.userInfo[@"window"] isKindOfClass:NSString.class] ? change.userInfo[@"window"] : nil;
+    ScheduleWorkspaceRefresh(metadata, origin);
     // A Space's theme or colour may have changed: pages that share it get the new palette.
     if (!metadata && FlareNativePowerup("shareTheme")) ApplyThemeVariablesToAll(false);
   }]];

@@ -21,6 +21,8 @@ void FlareLayoutFreeString(char* response);
 // FlareLayoutFreeString. `native` adds the shell's own counts to the report.
 char* FlareLayoutPerfCounters(const char* native);
 void FlarePerfCount(int32_t counter, uint64_t nanoseconds);
+// Changes with every layout change except a page's new title or address; starts counting on first call.
+uint64_t FlareLayoutGenerationValue(void);
 // The address a new window's first tab loads: Chromium's new tab page, or Flare's Incognito page for a private window (the
 // off-the-record profile refuses chrome://new-tab-page/). Free with FlareLayoutFreeString.
 char* FlareLayoutNewTabAddress(bool is_private);
