@@ -66,8 +66,10 @@ func runChromiumFaviconTests(root: URL) {
     check(spin { icons.image(for: regularPage, isPrivate: false) != nil }, "a declared icon is loaded for its page")
     check(isColor(icons.image(for: "http://127.0.0.1:\(a.port)/other", isPrivate: false), red: true), "the icon belongs to the page's origin and is the declared one")
     check(a.paths == ["/icon.png"], "only the declared icon was requested")
-    // The file is written on the disk queue, off the main thread.
-    check(spin { files(in: diskDirectory).count == 1 }, "a regular window stores the icon on disk")
+    // The file is written on the disk queue, off the main thread. Counting files is no substitute for waiting: an atomic
+    // write shows up first as a temporary `*.png.sb-*` file beside the real ones.
+    icons.waitForDiskWrites()
+    check(files(in: diskDirectory).count == 1, "a regular window stores the icon on disk")
     let restarted = ChromiumFavicons(disk: FaviconDiskStore(directory: diskDirectory))
     check(spin { restarted.image(for: regularPage, isPrivate: false) != nil } && isColor(restarted.image(for: regularPage, isPrivate: false), red: true), "a restarted app shows the stored icon before the page loads")
     check(restarted.image(for: "http://127.0.0.1:\(b.port)/", isPrivate: false) == nil, "another origin has no stored icon")
@@ -78,12 +80,15 @@ func runChromiumFaviconTests(root: URL) {
     check(spin { icons.image(for: fallbackPage, isPrivate: false) != nil } && isColor(icons.image(for: fallbackPage, isPrivate: false), green: true), "a page with no declared icon falls back to /favicon.ico")
 
     // Private windows keep icons in memory only: nothing on disk, invisible to regular sidebars.
-    _ = spin { files(in: diskDirectory).count == 2 }
+    icons.waitForDiskWrites()
     let storedBefore = files(in: diskDirectory)
+    check(storedBefore.count == 2 && storedBefore.allSatisfy { $0.hasSuffix(".png") }, "both regular icons are on disk before the private visit")
     let privatePage = "http://127.0.0.1:\(b.port)/private"
     icons.declare(browser: 3, page: privatePage, icons: ["http://127.0.0.1:\(b.port)/icon.png"], isPrivate: true)
     check(spin { icons.image(for: privatePage, isPrivate: true) != nil }, "a private page's icon is loaded")
     check(icons.image(for: privatePage, isPrivate: false) == nil, "a regular sidebar never shows an icon a private window loaded")
+    // A write the private load had queued would be on disk now, so the comparison cannot pass before it lands.
+    icons.waitForDiskWrites()
     check(files(in: diskDirectory) == storedBefore, "a private window writes no icon to disk")
     check(ChromiumFavicons(disk: FaviconDiskStore(directory: diskDirectory)).image(for: privatePage, isPrivate: false) == nil, "nothing about the private visit survives a restart")
 
