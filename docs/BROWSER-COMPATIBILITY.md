@@ -73,7 +73,7 @@ Destination browsers control how folders appear after import.
 Use **Restore Data Copy** to verify and restore that package to a new directory.
 This retains Flare-specific data; other browsers do not understand Flare document JSON.
 
-## Verification
+## Saved forms
 
 ### Saved forms
 

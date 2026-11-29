@@ -4,9 +4,8 @@ This is the macOS browser app: a Swift, AppKit and Objective-C++ layer over
 [CEF](https://bitbucket.org/chromiumembedded/cef) (Chromium Embedded Framework). It lives in `App/` and
 builds from the scripts in `Tools/`. The engine patch series is in [Chromium/cef-patches](../Chromium/cef-patches/README.md).
 
-The app is a preview. It is signed with an ad-hoc signature, is not notarized, and has not been checked for
-sandbox enforcement or production readiness. Passkeys, device sync, automatic credential filling and full Chrome
-extension compatibility are not implemented.
+Releases are ad-hoc signed and not notarized; see [docs/RELEASING.md](../docs/RELEASING.md). What isn't built yet is
+in [docs/ROADMAP.md](../docs/ROADMAP.md).
 
 ## Build
 
@@ -121,11 +120,9 @@ Chromium/         CEF lock file and patch series
 
 Typical flow: a click in `SidebarView` calls the native callback; `NativeShell.mm` forwards it to
 `FlareLayoutExecute`; the owner updates and saves the document; the shell then selects, creates or navigates the
-matching CEF browser through `engine.mm`.
+matching CEF browser through the engine exports (`Host/EngineExports.mm`).
 
 ## Features
-
-Each paragraph names where the code lives.
 
 **Splits.** Tabs can be shown side by side in a nested split tree with a draggable divider and saved weights.
 Nested splits are the default in Flare's own window. Rules are in `Sources/Core/SplitDocument.swift`,
@@ -190,7 +187,6 @@ that are unclear fail closed, and location and screen capture are always refused
 
 ## Limits
 
-- Cookies, passwords and extension installs are not imported from other browsers.
 - Physical drag, VoiceOver and animation smoothness have not been verified by automated runs.
 - The extension popup anchor, automatic extension updates and Chrome Web Store installation across all
   extensions are unverified.

@@ -7,7 +7,7 @@ It does not relicense system frameworks, external services, imported content, or
 
 Flare links frameworks and libraries supplied by macOS and Apple's SDK.
 These include AppKit, SwiftUI, Translation, EventKit, AVKit, PDFKit, Security, and SQLite.
-The current app build does not bundle copies of these frameworks or external package dependencies.
+The app does not bundle copies of these frameworks.
 Their respective owners' terms continue to apply.
 SF Symbols and system fonts come from the operating system; they are not separate assets in this source package.
 
@@ -25,21 +25,15 @@ A Flare data export is user data, not part of Flare's source license.
 Optional local models and external integration services retain their own licenses and terms.
 Flare does not distribute a model in this source package.
 
-## Future dependencies
+## Chromium Embedded Framework
 
-Retain upstream copyright and license notices when adding third-party code or assets.
-Document their origin, license, and distribution requirements here.
-An engine change that bundles Chromium or another runtime requires its own dependency and notice review.
+`Flare.app` bundles the Chromium Embedded Framework distribution pinned in `Chromium/cef.lock.json`. It is not
+covered by Flare's MIT license. CEF's BSD license is copied into the app's Resources directory as `CEF-LICENSE.txt`.
+Chromium's third-party acknowledgements are available at `chrome://credits`, and its framework resources must be
+retained. The source package contains Flare's host code and dependency metadata, not CEF binaries.
 
-## Optional Chromium preview
-
-The separate `Flare.app` target bundles the Chromium Embedded Framework
-distribution pinned in `Chromium/cef.lock.json`. It is not covered by Flare's MIT
-license. CEF's BSD license is copied into the preview's Resources directory as
-`CEF-LICENSE.txt`. Chromium's embedded third-party acknowledgements remain
-available at `chrome://credits`; its framework resources must be retained.
-The source package contains Flare's host code and dependency metadata, not CEF
-binaries.
+When adding third-party code or assets, keep their copyright and license notices and record their origin and license
+here.
 
 ## Engine patches
 

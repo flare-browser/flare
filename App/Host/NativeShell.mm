@@ -2146,7 +2146,7 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
           // The saved page cannot be loaded (a saved blank or start page has no web address): keep the page area blank
           // rather than leaving Chromium's own landing page showing.
           browser->GetMainFrame()->LoadURL("about:blank");
-          self.workspaceProblem = @"This saved page is not available in the Chromium preview yet.";
+          self.workspaceProblem = @"This saved page can't be opened yet.";
         }
       } else if (first && restoreInitialPage && !selected && browsers_.size() == 1 && !pageRecords[@(browser->GetIdentifier())] &&
                  !openAddress.length && (initialURL.length == 0 || IsNewTabAddress(initialURL) || [initialURL isEqual:@"about:blank"])) {
@@ -2279,7 +2279,7 @@ static bool SplitsContainRecord(NSDictionary* splits, NSString* record) {
   if (self.pendingSplit.restoring && ![self.pendingSplit.target isEqual:record])
     [self cancelPendingSplit:@"Saved split restoration canceled because you selected another page."];
   NSDictionary* info = [self layout:@"pageInfo" fields:@{@"id":record}][@"page"];
-  if (!info || ![info[@"canLoad"] boolValue]) { self.workspaceProblem = @"That page is not available in the Chromium preview yet."; [self refresh]; return; }
+  if (!info || ![info[@"canLoad"] boolValue]) { self.workspaceProblem = @"That page can't be opened yet."; [self refresh]; return; }
   if (![info[@"workspace"] isEqual:self.workspaceReply[@"workspace"]]) { self.workspaceProblem = @"Choose this page's Space before opening it."; [self refresh]; return; }
   if (![[self layout:@"selectTab" fields:@{@"id":record}][@"ok"] boolValue]) { [self refresh]; return; }
   self.restoreSplitRecord = record;
