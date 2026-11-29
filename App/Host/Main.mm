@@ -392,6 +392,12 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
     // after Flare has quit, and the clone cost every launch: macOS re-validates the freshly linked executable before
     // running it. A clone is removed only on a clean quit, so every crash or forced quit left a full copy behind.
     if (processType.empty()) DisableEngineFeature(commandLine, "MacAppCodeSignClone");
+    // Background work for Chrome's own UI that Flare doesn't have: per-navigation optimization hints fetched from Google, and
+    // the omnibox's on-device suggestion model (Flare's command bar makes its own suggestions). Component updates that
+    // carry security data (certificate revocation, PKI metadata) are left alone.
+    if (processType.empty())
+      for (const char* feature : {"OptimizationHints", "OmniboxOnDeviceHeadProviderIncognito", "OmniboxOnDeviceHeadProviderNonIncognito"})
+        DisableEngineFeature(commandLine, feature);
 #if FLARE_TABBED_VIEWS_DEFAULT
     // Built against Flare's patched CEF: Flare's own single window unless --flare-no-tabbed-views asks for Chrome's.
     if (processType.empty() && !commandLine->HasSwitch("flare-no-tabbed-views")) commandLine->AppendSwitch(FLARE_ENGINE_SWITCH("tabbed-views"));
