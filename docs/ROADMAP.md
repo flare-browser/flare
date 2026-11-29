@@ -19,7 +19,7 @@ described in [RELEASING.md](RELEASING.md).
 | Reader view | Chromium's Reading Mode is disabled because it crashes inside Flare's window; a Flare-native reader is planned. |
 | Credentials | Passkeys, automatic fill suggestions, payment autofill and password import. Manual Keychain login save/fill exists. |
 | Synchronization | Multi-device sync with defined conflict and deletion rules. File export is not sync. |
-| Extensions | Chrome Web Store installation and broader Chrome API coverage. Unpacked extensions work on macOS 15.4+. |
+| Extensions | Installing with the store's own "Add to Chrome" button, verified automatic updates, and broader Chrome API coverage. Store installs through Page Tools and unpacked extensions work on macOS 15.4+. |
 | Developer tools | DevTools docked inside the window, and real device emulation. |
 | Content blocking | Built-in ad and tracker blocking. |
 | Accessibility | Full VoiceOver, keyboard and trackpad acceptance passes. |

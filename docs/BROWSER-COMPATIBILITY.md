@@ -9,10 +9,13 @@ Choose **Load Unpacked**, select a folder containing `manifest.json`, and review
 The installation belongs to the Profile named in that confirmation.
 The page tools panel provides buttons for enabled extension actions.
 
-Flare loads unpacked extensions through Chromium's extension system, including supported Manifest V3 features.
+Flare loads extensions through Chromium's extension system, including supported Manifest V3 features.
 It does not emulate missing Chrome APIs.
-There is no Chrome Web Store: installation from it, CRX files, native messaging applications, automatic updates, and some window/tab operations remain unsupported.
-Get an unpacked, compatible extension from its developer.
+Chrome Web Store extensions install from their store page with Page Tools ▸ Install This Store Extension, which shows
+Chromium's permission dialog (checked with uBlock Origin Lite, which stays enabled after a restart). The store's own
+"Add to Chrome" button is not the supported path. CRX files, native messaging applications and some window/tab
+operations remain unsupported; automatic updates of store extensions are untested.
+Unpacked extensions from their developers also work.
 Installed extensions must be reviewed individually; fixture tests do not certify all extensions.
 
 Each Profile has a separate extension controller and storage identity.

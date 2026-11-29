@@ -69,8 +69,9 @@ The app is signed locally with an ad-hoc signature. It is not notarized.
   or your own API key for Groq, OpenAI, OpenRouter, or any OpenAI-compatible https endpoint. Keys stay in the macOS Keychain.
 - **Translation:** page translation and Restore Original on macOS 15 or later. Selection translation needs macOS 14.4 or later.
 - **Local transfer:** Space files, browser-data export, checksums, and restore into a separate folder.
-- **Extensions:** compatible unpacked WebExtensions on macOS 15.4 or later, with permission review and separate Profile ownership.
-  Chrome Web Store installation and full Chrome API compatibility remain unsupported.
+- **Extensions:** on macOS 15.4 or later, compatible unpacked WebExtensions and extensions from the Chrome Web Store:
+  open the extension's store page, then Page Tools ▸ Install This Store Extension. Permission review and separate
+  Profile ownership apply. Some Chrome APIs are missing, and automatic updates of store extensions are untested.
 - **Import:** bookmarks from Safari, Firefox, and Chromium-family browsers.
   Chrome and Brave offer named source Profiles; bookmark HTML/JSON/plist files can also be selected.
   History, passwords, cookies, and extensions are not imported.
