@@ -467,6 +467,7 @@ void FlareQuickWindowOpen(CefRefPtr<CefRequestContext> context, const std::strin
   [littleWindows addObject:window];
   if (!sweepTimer) {
     sweepTimer = [NSTimer scheduledTimerWithTimeInterval:60 repeats:YES block:^(NSTimer*) { FlareQuickWindowSweep(Now()); }];
+    sweepTimer.tolerance = 10;
   }
   if (url.empty()) [window useLauncherSize];
   if (activate) [NSApp activateIgnoringOtherApps:YES];

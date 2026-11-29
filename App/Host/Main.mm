@@ -954,7 +954,8 @@ int main(int argc, char* argv[]) {
     if (FlareWantsNativeSidebar(args)) [FlareDocumentOpener install];
     // Remember the menu's own shortcuts and apply the user's changes to them.
     if (FlareWantsNativeSidebar(args) && !FlareLayoutInstallShortcuts(layoutHandle)) fprintf(stderr, "Flare: menu shortcuts could not be applied\n");
-    if (FlareWantsNativeSidebar(args)) FlareNativeApplyAppIcon();
+    // Decoding the Dock icon takes ~23 ms; doing it once the run loop starts keeps it off the path to the first window.
+    if (FlareWantsNativeSidebar(args)) dispatch_async(dispatch_get_main_queue(), ^{ FlareNativeApplyAppIcon(); });
     if (FlareWantsNativeSidebar(args)) FlareNativeInstallExtensionKeys();
     // Test runs never open a downloaded file or a Finder window.
     FlareLayoutDownloadFilesSimulated(args->HasSwitch("flare-test-controls"));

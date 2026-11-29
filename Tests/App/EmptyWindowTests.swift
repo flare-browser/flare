@@ -33,6 +33,11 @@ func runEmptyWindowTests() {
     let top = sidebar.components(separatedBy: "private struct ChromiumSidebarTopRow")
     check(top.count > 1 && top[1].prefix(4200).contains(".background(ChromiumWindowDragArea())"), "window drag: the sidebar's top row (beside the traffic lights) moves the window")
     let native = ewSource("App/Host/NativeShell.mm")
+    check(native.contains("weakPoll.fireDate = NSDate.distantFuture;") && native.contains("self.extensionTimer.tolerance = 0.5;")
+          && native.contains("idleTimer.tolerance = 10;"), "perf: the extension poll parks while Flare is inactive; timers allow coalescing")
+    let powerups = ewSource("App/Settings/SettingsPowerupsPane.swift")
+    check(!powerups.contains("Keychain.read") && powerups.contains("account.map(Keychain.contains)"),
+          "perf: the Powerups pane checks for a saved key off the main thread without reading the secret")
     let bridge = ewSource("App/Bridge/LayoutBridge.swift")
     check(bridge.contains("if request.operation == .updateTab { store.saveSoon(next, sanitized: true) } else { try store.save(next, sanitized: true) }")
           && bridge.contains("document = next\n                store.saveSoon(next, sanitized: true)") && bridge.contains("store.flush()"),

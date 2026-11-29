@@ -62,6 +62,46 @@ func runPreservationTests(root: URL) {
     while onDisk() != 4 && Date() < waitUntil { usleep(20_000) }
     check(onDisk() == 4, "a deferred save is written by itself shortly after")
 
+    // A caller that has just sanitized skips the store's own pass; the file is the same either way.
+    let once = DocumentStore<HistoryLog>(directory: freshDirectory(root, "doc-sanitized"))
+    let clean = entries(3).sanitized()
+    try! once.save(clean, sanitized: true)
+    let first = try! Data(contentsOf: once.fileURL)
+    try! once.save(clean)
+    check(first == (try! Data(contentsOf: once.fileURL)), "saving an already sanitized document writes what a plain save writes")
+    once.saveSoon(entries(6).sanitized(), delay: 30, sanitized: true)
+    once.flush()
+    if case .loaded(let back) = once.load() { check(back.entries.count == 6, "a deferred sanitized save is written on flush") }
+    else { check(false, "a deferred sanitized save is written on flush") }
+
+    // Time budget: a large layout (200 tabs, 10,000 archived) must save well inside a frame budget's order of magnitude.
+    // About 64 ms on an M3; the limit leaves room for slow CI machines and catches a return to whole-document double work.
+    var big = BrowserModel.fresh()
+    for i in 0..<200 { try! big.addTab(TabRecord(id: UUID(), url: "https://example.com/page-\(i)", title: "Page \(i)"), select: false) }
+    for i in 0..<10_000 {
+        _ = try! big.archiveDetached(UUID(), url: URL(string: "https://news.example.org/article/\(i)")!, title: "Archived \(i)", reason: .quickWindow, lastActiveAt: Date())
+    }
+    let shared = SharedBrowserDocument(layout: big, splits: SplitDocument()).sanitized()
+    // Reusing the cached Archive changes nothing, and a reused ID is still made unique.
+    let cleanBig = big.sanitized()
+    check(cleanBig.sanitized() == cleanBig, "sanitizing again with the cached Archive gives the same model")
+    var colliding = cleanBig
+    let takenID = colliding.archive[0].id
+    colliding.workspaces[0].tabs.append(TabRecord(id: takenID, url: "https://collide.test/", title: "Collide"))
+    let resolved = colliding.sanitized()
+    check(resolved.workspaces[0].tabs.last?.id == takenID && resolved.archive[0].id != takenID && resolved.archive.count == cleanBig.archive.count,
+          "an Archive ID taken by a tab gets a fresh ID even when the Archive itself is unchanged")
+    let bigStore = DocumentStore<SharedBrowserDocument>(directory: freshDirectory(root, "doc-budget"))
+    try! bigStore.save(shared, sanitized: true)
+    var times: [Double] = []
+    for _ in 0..<3 {
+        let start = DispatchTime.now().uptimeNanoseconds
+        try! bigStore.save(shared, sanitized: true)
+        times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
+    }
+    let median = times.sorted()[1]
+    check(median < 600, "a 10,000-entry Archive layout saves in under 600 ms (took \(Int(median)) ms)")
+
     let unknownFields = Data("{\"version\":\(BrowserModel.currentVersion),\"selectedWorkspaceID\":\"\(ws.uuidString)\",\"workspaces\":[],\"favorites\":[],\"archive\":[],\"futureData\":42}".utf8)
     try! unknownFields.write(to: store.fileURL)
     let unknownReport = try! store.save(oversized)

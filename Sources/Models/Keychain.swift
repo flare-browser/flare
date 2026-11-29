@@ -14,6 +14,14 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Whether a value is saved, without reading it: no secret data is returned, so the item is not decrypted (and no access
+    /// prompt is shown). Safe to call off the main thread.
+    static func contains(_ account: String) -> Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account, kSecMatchLimit as String: kSecMatchLimitOne]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
     private static func base(_ account: String, service: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     }

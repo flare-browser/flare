@@ -333,7 +333,7 @@ private struct ChromiumLocalModelFields: View {
         .onAppear {
             endpoint.text = (provider == .local || provider == .custom) && !pickedCustom.value ? model.values.assistantEndpoint : ""
             name.text = model.values.assistantModel
-            keySaved.value = keyAccount.flatMap(Keychain.read) != nil
+            refreshKeySaved()
         }
     }
 
@@ -377,7 +377,17 @@ private struct ChromiumLocalModelFields: View {
         model.update { $0.assistantEndpoint = address; $0.assistantModel = next.defaultModel }
         endpoint.text = model.values.assistantEndpoint
         name.text = model.values.assistantModel
-        keySaved.value = keyAccount.flatMap(Keychain.read) != nil
+        refreshKeySaved()
+    }
+
+    /// Looks up whether a key is saved on a background queue; Keychain calls can block for a moment.
+    private func refreshKeySaved() {
+        let account = keyAccount
+        nonisolated(unsafe) let flag = keySaved
+        DispatchQueue.global(qos: .userInitiated).async {
+            let saved = account.map(Keychain.contains) ?? false
+            DispatchQueue.main.async { flag.value = saved }
+        }
     }
 
     private func saveKey() {
@@ -421,7 +431,7 @@ private struct ChromiumLocalModelFields: View {
         if model.error != nil { return }  // keep what the user typed
         endpoint.text = model.values.assistantEndpoint
         pickedCustom.value = false
-        keySaved.value = keyAccount.flatMap(Keychain.read) != nil
+        refreshKeySaved()
         if model.error == nil { model.toasts.show("Server set") }
     }
 

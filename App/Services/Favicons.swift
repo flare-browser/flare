@@ -89,7 +89,8 @@ final class ChromiumFavicons {
     /// private windows.
     func image(for address: String?, isPrivate: Bool) -> NSImage? {
         guard let address, let origin = WebOrigin(url: URL(string: address)) else { return nil }
-        if memoRevision != revision { memo.removeAll(); memoRevision = revision }
+        // Per origin it stays small, but a long session visiting many sites would keep growing it.
+        if memoRevision != revision || memo.count >= 2048 { memo.removeAll(); memoRevision = revision }
         // Keyed by origin, not by address: every page of a site shares one entry, so the table stays small and a sidebar
         // of many pages from one site does one lookup.
         let memoKey = (isPrivate ? "p|" : "r|") + origin.description

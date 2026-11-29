@@ -574,6 +574,8 @@ static NSMutableDictionary<NSNumber*, NSString*>* closeReturns;
 @property(nonatomic) uint64_t storeRequest;
 @property(nonatomic) NSUInteger storeGeneration;
 @property(nonatomic, strong) NSTimer* extensionTimer;
+/// Pause the extension poll while Flare is not the active app, and resume it on return.
+@property(nonatomic, strong) NSArray* extensionTimerObservers;
 // The last snapshot handed to the sidebar and strip: an identical one is not decoded again by either.
 @property(nonatomic, strong) NSData* lastSentSnapshot;
 @property(nonatomic) BOOL refreshQueued;
@@ -790,6 +792,19 @@ static void BoostPickBrowserClosed(int identifier);
           if (![actions ?: @[] isEqual:shell.extensionActions ?: @[]]) [shell refresh];
           [shell reconcileNativeSplits];
         }];
+        // Lets macOS batch the wake-ups with other timers; a badge a fraction of a second late is fine.
+        self.extensionTimer.tolerance = 0.5;
+        // No key window while another app is active, so the poll would only wake up to return: park it until Flare is back.
+        NSTimer* poll = self.extensionTimer;
+        __weak NSTimer* weakPoll = poll;
+        NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+        self.extensionTimerObservers = @[
+          [center addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:NSOperationQueue.mainQueue
+                          usingBlock:^(NSNotification*) { weakPoll.fireDate = NSDate.distantFuture; }],
+          [center addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue
+                          usingBlock:^(NSNotification*) { weakPoll.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.1]; }],
+        ];
+        if (!NSApp.isActive) poll.fireDate = NSDate.distantFuture;
       }
     } else {
       NSVisualEffectView* sidebar = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0,0,240,window.frame.size.height)];
@@ -826,6 +841,7 @@ static void BoostPickBrowserClosed(int identifier);
   [self stopObservingNestedResize];
   FlareWebStoreCancelCallback(_storeRequest);
   [_extensionTimer invalidate];
+  for (id observer in _extensionTimerObservers) [NSNotificationCenter.defaultCenter removeObserver:observer];
   if (layoutConnection && self.layoutWindow) [self layout:@"closeWindow" fields:@{}];
 }
 - (NSInteger)rowCount { return browsers_.size(); }
@@ -5255,6 +5271,7 @@ void FlareNativeStartMaintenance(bool testControls) {
   // Runtime checks run the sweep themselves, so nothing closes under them.
   if (testControls || idleTimer || !layoutConnection) return;
   idleTimer = [NSTimer scheduledTimerWithTimeInterval:60 repeats:YES block:^(NSTimer*) { FlareNativeSweepIdlePages(-1, 0, nil); }];
+  idleTimer.tolerance = 10;
 }
 static void OpenPeekAsTab(NSWindow* window, const std::string& url) {
   FlareNativeShell* shell = shells[Key(window)];
