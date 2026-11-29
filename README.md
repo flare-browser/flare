@@ -40,7 +40,7 @@ verifies against the key built into the app (`Sources/Core/SoftwareUpdate.swift`
 checksum, and the app inside passes `codesign --verify`. Checking contacts the website only when you choose it.
 
 With the GitHub CLI installed you can also install a release from a source checkout:
-`./Tools/install-release.sh v1.0.0`.
+`./Tools/install-release.sh v1.1.0`.
 
 ## Build
 
