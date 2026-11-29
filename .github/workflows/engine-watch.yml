@@ -9,13 +9,17 @@ permissions:
 jobs:
   watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The runner's own Node is enough: the watcher uses fetch and node:test only.
       - run: node --test Tools/engine-watch.test.mjs
-      - run: node Tools/engine-watch.mjs --issue
+      - run: python3 -m unittest Tools/test_cef_patch_series.py
+      # Applies Flare's patches to the newest stable CEF as text (about a minute, no Chromium checkout), so the
+      # issue says which patches need porting before anyone starts the four-hour source build.
+      - run: python3 Tools/engine-patch-check.py --markdown > patch-check.md || true
+      - run: node Tools/engine-watch.mjs --issue --report patch-check.md
         env:
           GH_TOKEN: ${{ github.token }}

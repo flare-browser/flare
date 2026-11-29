@@ -28,6 +28,13 @@ export function newestStable(index) {
 
 const gh = (...args) => execFileSync('gh', args, {encoding: 'utf8'});
 
+// The output of `Tools/engine-patch-check.py --markdown`, when the workflow saved one (`--report FILE`).
+function patchReport() {
+  const i = process.argv.indexOf('--report');
+  if (i < 0) return '';
+  try { return '\n\n' + readFileSync(process.argv[i + 1], 'utf8').trim(); } catch { return ''; }
+}
+
 async function main() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const lock = JSON.parse(readFileSync(path.join(root, 'Chromium/cef.lock.json'), 'utf8'));
@@ -48,7 +55,8 @@ async function main() {
   if (behind) {
     const body = `${line}\n\n- Pinned CEF: \`${lock.version}\`\n- Available CEF: \`${latest.cef_version}\`\n\n` +
       'Stable Chromium releases carry security fixes. Rebuild the patched CEF as described in ' +
-      '`Chromium/cef-patches/README.md`, then update `Chromium/cef.lock.json`. Back up your profile first with `Tools/backup-profile.sh`.';
+      '`Chromium/cef-patches/README.md`, then update `Chromium/cef.lock.json`. Back up your profile first with `Tools/backup-profile.sh`.' +
+      patchReport();
     const title = `Engine update: Chromium ${latest.chromium_version}`;
     if (open.length) gh('issue', 'edit', String(open[0].number), '--title', title, '--body', body);
     else gh('issue', 'create', '--label', 'engine-update', '--title', title, '--body', body);

@@ -7,7 +7,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
-from cef_patch_series import load_patch_series
+from cef_patch_series import apply_patch, load_patch_series
 
 root = Path(__file__).resolve().parent.parent
 patches = load_patch_series(root)
@@ -40,7 +40,9 @@ with tempfile.TemporaryDirectory(prefix='flare-cef-patch-check-') as tmp:
     subprocess.run(['git', 'init', '-q', str(expected)], check=True)
     clean = {p: (expected / p).read_bytes() if (expected / p).is_file() else None for p in paths}
     for patch in patches:
-        subprocess.run(['git', '-C', str(expected), 'apply', '--whitespace=nowarn', str(patch)], check=True)
+        ok, error = apply_patch(expected, patch)
+        if not ok:
+            sys.exit(f'{patch.name} does not apply; no files changed:\n{error}')
     patched = {p: (expected / p).read_bytes() if (expected / p).is_file() else None for p in paths}
     actual = {p: (cef / p).read_bytes() if (cef / p).is_file() and not (cef / p).is_symlink() else None for p in paths}
     # Reject unrelated modifications too, so the resulting build identity is meaningful.
@@ -56,7 +58,9 @@ with tempfile.TemporaryDirectory(prefix='flare-cef-patch-check-') as tmp:
         print('Patch series already applied and verified')
     elif actual == clean and not changed:
         for patch in patches:
-            subprocess.run(['git', '-C', str(cef), 'apply', '--whitespace=nowarn', str(patch)], check=True)
-            print('applied:', patch.name)
+            ok, error = apply_patch(cef, patch)
+            if not ok:
+                sys.exit(f'{patch.name} failed after the dry run succeeded:\n{error}')
+            print('applied:', patch.name, f'({error})' if error else '')
     else:
         sys.exit('Checkout differs from both clean and fully patched states; no files changed')

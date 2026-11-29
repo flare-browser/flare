@@ -11,7 +11,7 @@ The GitHub verification workflow runs on the macOS 26 runner with its newest Xco
 5. Run `./Tools/source-release.sh`, then `./Tools/check-release.sh`.
 6. Review the archive and its checksum before publishing it from the project repository.
 
-`Tools/engine-watch.mjs` (run daily by `.github/workflows/engine-watch.yml`) opens an `engine-update` issue when a newer stable Chromium is available. Run `Tools/backup-profile.sh` before trying a new engine build.
+`Tools/engine-watch.mjs` (run daily by `.github/workflows/engine-watch.yml`) opens an `engine-update` issue when a newer stable Chromium is available, with a table from `Tools/engine-patch-check.py` of which engine patches still apply. See `docs/ENGINE.md`. Run `Tools/backup-profile.sh` before trying a new engine build.
 
 The package excludes built apps, runtime data, extension packages, local development files, and credentials.
 It includes MIT licensing, notices, source, tests, tools, documentation, and CI configuration.
