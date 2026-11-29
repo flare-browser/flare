@@ -28,8 +28,8 @@ curl -fsSL https://flare-browser.github.io/install.sh | sh
 The script reads the website's `release.json` ([flare-browser.github.io](https://flare-browser.github.io/), source in
 [flare-browser/flare-browser.github.io](https://github.com/flare-browser/flare-browser.github.io)), downloads the ZIP, checks its SHA-256 and the app's code signature,
 copies `Flare.app` to Applications and opens it. Files fetched by curl aren't quarantined, so macOS doesn't block the
-first launch. With Homebrew (newer versions ask you to trust a tap that isn't Homebrew's own):
-`brew tap flare-browser/flare && brew trust flare-browser/flare; brew install --cask flare-browser/flare/flare`.
+first launch. With Homebrew, one line (Homebrew asks you to trust a tap that isn't its own, and `brew install` adds the
+tap itself): `brew trust flare-browser/flare && brew install --cask flare-browser/flare/flare`.
 
 If you download the ZIP in a browser instead, macOS blocks the first launch because Flare is ad-hoc signed and not
 notarized. Click **Done**, then go to **System Settings → Privacy & Security → Open Anyway**. See

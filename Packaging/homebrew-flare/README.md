@@ -3,13 +3,11 @@
 The Homebrew cask for [Flare](https://github.com/flare-browser/flare), a browser for the Mac.
 
 ```sh
-brew tap flare-browser/flare
-brew trust flare-browser/flare
-brew install --cask flare-browser/flare/flare
+brew trust flare-browser/flare && brew install --cask flare-browser/flare/flare
 ```
 
-Recent Homebrew versions refuse to install from a third-party tap until you trust it, which is what the second
-line does. Flare needs an Apple silicon Mac running macOS 13 or later.
+Homebrew refuses to load a third-party tap until you trust it, which is what `brew trust` does; `brew install`
+then adds the tap itself, so there's no separate `brew tap`. Flare needs an Apple silicon Mac running macOS 13 or later.
 
 ## Updates
 
