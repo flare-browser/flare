@@ -1,6 +1,6 @@
 cask "flare" do
   version "1.1.0"
-  sha256 "db4196ef37d9e0ee01e2677a5800abf916f4b3e79ec3119ceff8cfd62cec87f6"
+  sha256 "08ef15870dce99e76b8f11c2baf2c046fda69a4dea42ce27ec93a1020e039ebe"
 
   url "https://github.com/flare-browser/flare/releases/download/v#{version}/Flare-#{version}-macOS-arm64.zip"
   name "Flare"
