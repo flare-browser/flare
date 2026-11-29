@@ -39,7 +39,7 @@ Later versions install from **Flare ▸ Check for Updates…**. Flare installs a
 verifies against the key built into the app (`Sources/Core/SoftwareUpdate.swift`), the ZIP matches the signed
 checksum, and the app inside passes `codesign --verify`. Checking contacts the website only when you choose it.
 
-With GitHub CLI access to this repository you can also install a release from a source checkout:
+With the GitHub CLI installed you can also install a release from a source checkout:
 `./Tools/install-release.sh v1.0.0`.
 
 ## Build
@@ -79,7 +79,7 @@ The app is signed locally with an ad-hoc signature. It is not notarized.
   Filling is explicit, does not submit, and supports only eligible top-level forms.
 
 No Flare account or Flare-hosted service is required.
-Device synchronization, full Chrome extension compatibility, passkeys, automatic credential filling, and production updates remain unfinished.
+Device synchronization, full Chrome extension compatibility, passkeys, and automatic credential filling remain unfinished.
 See [extensions and browser transfer](docs/BROWSER-COMPATIBILITY.md) and the [roadmap](docs/ROADMAP.md) for current limits.
 
 ## Shortcuts

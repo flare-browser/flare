@@ -1,29 +1,35 @@
 name: Feature request
-description: Suggest an enhancement, or missing feature.
+description: Propose a change to how Flare works.
+labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/flare-browser/flare/blob/main/docs/ROADMAP.md) and existing issues first.
+        Open-ended ideas fit better in [Discussions](https://github.com/flare-browser/flare/discussions/categories/ideas).
   - type: textarea
     id: problem
     attributes:
-      label: Problem or use case
-      description: What are you trying to accomplish, and what is currently missing or difficult?
+      label: What you're trying to do
+      description: The task, and what makes it hard in Flare today.
     validations:
       required: true
   - type: textarea
-    id: proposed_solution
+    id: proposal
     attributes:
-      label: Proposed behavior
-      description: Describe how Flare should behave. Describe the expected native interaction.
+      label: What Flare should do
+      description: The behavior you want, including menus, shortcuts or settings it would need.
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: Alternatives considered
-      description: What other approaches or workarounds exist?
+      label: Workarounds and other browsers
+      description: How you handle it now, or how another browser does it.
   - type: checkboxes
-    id: terms
+    id: scope
     attributes:
-      label: Contributor agreement
+      label: Scope
       options:
-        - label: I confirm this feature adheres to Flare's local-first, zero-telemetry principles.
+        - label: This works without a Flare account or server, and sends nothing anywhere unless the user turns it on.
           required: true

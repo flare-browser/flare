@@ -1,22 +1,69 @@
 name: Bug report
-description: Report a reproducible Flare problem using a disposable profile.
+description: Something in Flare doesn't work the way it should.
+labels: [bug]
 body:
-  - type: textarea
-    id: environment
+  - type: markdown
     attributes:
-      label: Environment
-      description: Flare version, macOS version, architecture, and how you built it.
+      value: |
+        Security problems go through the [private advisory form](https://github.com/flare-browser/flare/security/advisories/new), not here.
+        Don't paste passwords, tokens, browsing history or screenshots of your own accounts.
+  - type: input
+    id: version
+    attributes:
+      label: Flare version
+      description: Flare ▸ About Flare, or the tag you built from.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 15.2, MacBook Air M3
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed Flare
+      options:
+        - install.sh
+        - Homebrew
+        - ZIP from the release page
+        - Built from source
     validations:
       required: true
   - type: textarea
-    id: reproduction
+    id: steps
     attributes:
-      label: Steps, expected result, and actual result
-      description: Use a public or synthetic page. Do not include private browsing data, passwords, tokens, or personal screenshots.
+      label: Steps to reproduce
+      description: Use a public or made-up page if you can.
+      placeholder: |
+        1. Open a new Space
+        2. Drag a tab onto another tab
+        3. ...
     validations:
       required: true
   - type: textarea
-    id: evidence
+    id: expected
     attributes:
-      label: Verification and evidence
-      description: Say whether it reproduces with a disposable FLARE_DATA_DIR. Include relevant errors and which checks actually ran.
+      label: What you expected and what happened instead
+    validations:
+      required: true
+  - type: dropdown
+    id: clean_profile
+    attributes:
+      label: Does it happen with a throwaway profile?
+      description: Quit Flare, then run `/Applications/Flare.app/Contents/MacOS/Flare --flare-data-root=/tmp/flare-test` and try again.
+      options:
+        - "Yes"
+        - "No, only with my normal profile"
+        - Didn't try
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Errors or crash report
+      description: From Console.app, or the crash report macOS offered. Optional.
+      render: text
