@@ -71,9 +71,9 @@ The app is signed locally with an ad-hoc signature. It is not notarized.
 - **Local transfer:** Space files, browser-data export, checksums, and restore into a separate folder.
 - **Extensions:** compatible unpacked WebExtensions on macOS 15.4 or later, with permission review and separate Profile ownership.
   Chrome Web Store installation and full Chrome API compatibility remain unsupported.
-- **Import:** supported bookmark and history data from Safari, Firefox, and Chromium-family browsers.
+- **Import:** bookmarks from Safari, Firefox, and Chromium-family browsers.
   Chrome and Brave offer named source Profiles; bookmark HTML/JSON/plist files can also be selected.
-  Passwords, cookies, and extensions are not imported.
+  History, passwords, cookies, and extensions are not imported.
 - **Saved forms:** manual login save/fill through macOS Keychain, plus Profile-owned contact addresses.
   Use File → Saved Logins or Saved Addresses on a loaded HTTPS page.
   Filling is explicit, does not submit, and supports only eligible top-level forms.
