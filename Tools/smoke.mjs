@@ -804,6 +804,11 @@ try {
   const forbidden = path.join(root,'forbidden');
   check(spawnSync(binary, [`--flare-data-root=${forbidden}`,'--no-sandbox'], {encoding:'utf8'}).status === 2, 'sandbox override is refused');
   check(await fs.stat(forbidden).then(()=>false,()=>true), 'refused override creates no profile');
+  // Without --flare-data-root the packaged app opens the everyday profile, so these must be refused before anything opens.
+  for (const unsafe of ['--remote-debugging-port=0', '--remote-debugging-pipe', `--load-extension=${root}`]) {
+    const refused = spawnSync(binary, [unsafe], {encoding:'utf8'});
+    check(refused.status === 2 && refused.stderr.includes('need a separate --flare-data-root'), `${unsafe.split('=')[0]} is refused on the everyday profile`);
+  }
   if (clipboardOnly) {
     await clipboardCase();
     console.log(`OK: ${checks} focused clipboard runtime checks`);

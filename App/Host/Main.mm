@@ -369,6 +369,14 @@ class BrowserClient : public CefClient,
 };
 CefRefPtr<BrowserClient> client;
 
+// Adds one feature to --disable-features, keeping the ones already listed: CEF writes its own list there before
+// OnBeforeCommandLineProcessing runs, and replacing it would turn those back on.
+static void DisableEngineFeature(CefRefPtr<CefCommandLine> line, const std::string& feature) {
+  const std::string list = line->GetSwitchValue("disable-features").ToString();
+  if (("," + list + ",").find("," + feature + ",") != std::string::npos) return;
+  line->AppendSwitchWithValue("disable-features", list.empty() ? feature : list + "," + feature);
+}
+
 class Runtime : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
@@ -379,6 +387,11 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
   // window and the global context are always Default; Flare opens profile windows itself.
   void OnBeforeCommandLineProcessing(const CefString& processType, CefRefPtr<CefCommandLine> commandLine) override {
     if (processType.empty()) commandLine->AppendSwitchWithValue("profile-directory", "Default");
+    // Chromium otherwise clones the whole bundle into the user's temporary folder at every launch, so that an update
+    // swapping the app under a running browser still leaves helpers to start. Flare's updater replaces the app only
+    // after Flare has quit, and the clone cost every launch: macOS re-validates the freshly linked executable before
+    // running it. A clone is removed only on a clean quit, so every crash or forced quit left a full copy behind.
+    if (processType.empty()) DisableEngineFeature(commandLine, "MacAppCodeSignClone");
 #if FLARE_TABBED_VIEWS_DEFAULT
     // Built against Flare's patched CEF: Flare's own single window unless --flare-no-tabbed-views asks for Chrome's.
     if (processType.empty() && !commandLine->HasSwitch("flare-no-tabbed-views")) commandLine->AppendSwitch(FLARE_ENGINE_SWITCH("tabbed-views"));
@@ -880,6 +893,12 @@ int main(int argc, char* argv[]) {
         args->HasSwitch("remote-debugging-address") || args->HasSwitch("user-data-dir") ||
         args->HasSwitch("profile-directory")) {
       fprintf(stderr, "Flare: unsafe runtime override refused\n"); return 2;
+    }
+    // The everyday profile holds the user's sign-ins: nothing that starts Flare may open it to remote control or slip an
+    // unpacked extension into it. Development, test and benchmark launches name their own --flare-data-root.
+    if (!args->HasSwitch("flare-data-root") && (args->HasSwitch("remote-debugging-port") ||
+        args->HasSwitch("remote-debugging-pipe") || args->HasSwitch("load-extension"))) {
+      fprintf(stderr, "Flare: remote debugging and --load-extension need a separate --flare-data-root\n"); return 2;
     }
     NSString* root = [NSString stringWithUTF8String:
         args->GetSwitchValue("flare-data-root").ToString().c_str()];
