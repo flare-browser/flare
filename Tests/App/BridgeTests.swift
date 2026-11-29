@@ -77,8 +77,8 @@ private func flarePureRuleTests() {
           && ChromiumSettingsRules.openTarget("nonsense") == nil, "Settings opens Chrome pages by name as their chrome:// address and refuses anything else")
 
     let current = AppSettings().sanitized()
-    var trimmed = current; trimmed.displayName = "  Explorer  "
-    check((try? ChromiumSettingsRules.accept(trimmed, current: current))?.displayName == "Explorer", "a value the sanitizer only tidies is saved tidied")
+    var trimmed = current; trimmed.assistantModel = "  llama  "
+    check((try? ChromiumSettingsRules.accept(trimmed, current: current))?.assistantModel == "llama", "a value the sanitizer only tidies is saved tidied")
     var badHome = current; badHome.homepage = "javascript:alert(1)"
     check((try? ChromiumSettingsRules.accept(badHome, current: current)) == nil, "a start page that is not a web address is refused")
     var badShortcut = current; badShortcut.shortcutOverrides = ["IDC_NEW_TAB": KeyBinding(key: "t")]
@@ -212,7 +212,7 @@ private func flareSettingsTests(root: URL) {
     defer { NotificationCenter.default.removeObserver(layoutObserver); NotificationCenter.default.removeObserver(shortcutObserver) }
 
     var next = chromiumLayoutSettings(connection!.handle)
-    next.displayName = "Night Owl"
+    next.assistantModel = "night-owl"
     next.homepage = "https://start.example/"
     next.shortcutOverrides = ["IDC_NEW_TAB": KeyBinding(key: "y", command: true, option: true)]
     check(chromiumLayoutSaveSettings(connection!.handle, next) == nil, "Settings saves through the layout owner")
@@ -224,14 +224,14 @@ private func flareSettingsTests(root: URL) {
 
     var refused = next
     refused.homepage = "file:///etc/passwd"
-    refused.displayName = "Changed"
+    refused.assistantModel = "changed"
     check(chromiumLayoutSaveSettings(connection!.handle, refused) != nil, "an invalid value is refused with a reason")
-    check(chromiumLayoutSettings(connection!.handle).displayName == "Night Owl", "a refused save changes nothing")
+    check(chromiumLayoutSettings(connection!.handle).assistantModel == "night-owl", "a refused save changes nothing")
 
     connection = nil
     let reopened = FlareConnection(root)
     let read = chromiumLayoutSettings(reopened.handle)
-    check(read.displayName == "Night Owl" && read.homepage == "https://start.example/" && read.shortcutOverrides == next.shortcutOverrides,
+    check(read.assistantModel == "night-owl" && read.homepage == "https://start.example/" && read.shortcutOverrides == next.shortcutOverrides,
           "settings saved from the Settings window survive a restart")
 }
 

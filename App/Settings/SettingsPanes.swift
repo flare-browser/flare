@@ -309,7 +309,10 @@ struct ChromiumGeneralPane: View {
     @ViewBuilder private var windowRows: some View {
         ChromiumSettingsToggle(title: "Show the toolbar above pages", subtitle: "With it hidden, Open Location still opens the address.", symbol: "rectangle.topthird.inset.filled", isOn: model.binding(\.showToolbar))
         PanelGroupDivider()
-        ChromiumSettingsToggle(title: "Show full URL in the toolbar", symbol: "link", isOn: model.binding(\.showFullAddress))
+        ChromiumSettingsToggle(title: "Show full URL in the toolbar",
+                               subtitle: model.values.showToolbar ? nil : PanelReason.turnOn("Show the toolbar above pages"),
+                               symbol: "link", isOn: model.binding(\.showFullAddress))
+            .disabled(!model.values.showToolbar)
         PanelGroupDivider()
         PanelItemRow(title: "Color mode", symbol: "circle.lefthalf.filled") {
             PanelPillPicker(label: "Color mode", options: Appearance.allCases.map { ($0.displayName, $0) }, selection: model.binding(\.appearance))
@@ -651,13 +654,14 @@ enum ChromiumEnginePage: String, CaseIterable {
     }
 
     /// The rows under the main button, in order.
-    static let rows: [ChromiumEnginePage] = [.passwords, .autofill, .privacy, .content, .cookies, .downloads, .languages, .system, .extensions, .flags]
+    /// Not Chrome's download settings (Flare's own are under Profiles) or chrome://flags (an experiment there can break Flare's
+    /// engine patches; it stays reachable by its address).
+    static let rows: [ChromiumEnginePage] = [.passwords, .autofill, .privacy, .content, .cookies, .languages, .system, .extensions]
     static func page(named name: String) -> ChromiumEnginePage? { ChromiumEnginePage(rawValue: name) }
 }
 
 struct ChromiumAdvancedPane: View {
     @ObservedObject var model: ChromiumSettingsModel
-    var showPane: (ChromiumSettingsPane) -> Void
 
     var body: some View {
         ChromiumSettingsScroll(model: model) {
@@ -673,12 +677,8 @@ struct ChromiumAdvancedPane: View {
             ChromiumSettingsGroupTitle(title: "Websites", detail: "What pages can do and how they are shown.")
             PanelGroup(title: "Page features", footer: "Copied links leave out tracking parameters such as utm_source and fbclid.") { websiteRows }
             PanelGroup(title: "Web content", footer: "JavaScript, zoom and font changes: " + ChromiumSettingsTiming.nextPage.lowercased()) { contentRows }
-            ChromiumSettingsGroupTitle(title: "Model and data", detail: "Your local model, imports and a way back to defaults.")
-            PanelGroup(title: "Local model") {
-                ChromiumSettingsAction(title: ChromiumAdvancedSummary.assistant(endpoint: model.values.assistantEndpoint, model: model.values.assistantModel),
-                                       symbol: "cpu", button: "Edit…") { showPane(.powerups) }
-            }
-            PanelGroup(title: "Your data") { dataRows }
+            ChromiumSettingsGroupTitle(title: "Your data", detail: "Imports, and a way back to the default settings.")
+            PanelGroup(title: "Data") { dataRows }
             ChromiumSettingsGroupTitle(title: "Browser engine settings", detail: "Chrome's own settings pages, which Flare does not replace. Each opens in a new tab.")
             PanelGroup(title: "Chrome pages", footer: "Pages such as Passwords and Extensions are Chrome's own; their look and wording are not Flare's.") { engineRows }
         }
@@ -741,8 +741,6 @@ struct ChromiumAdvancedPane: View {
     @ViewBuilder private var dataRows: some View {
         ChromiumSettingsAction(title: "Import", subtitle: "Bring bookmarks and tabs from another browser.", symbol: "square.and.arrow.down", button: "Import…") { model.open("import") }
         PanelGroupDivider()
-        ChromiumSettingsAction(title: "Downloads", subtitle: "Resume or reveal downloaded files.", symbol: "arrow.down.circle", button: "Show Downloads") { model.open("downloads") }
-        PanelGroupDivider()
         ChromiumSettingsAction(title: "Restore Default Settings", subtitle: "Resets preferences and themes. Tabs, Spaces and saved pages remain.", symbol: "arrow.uturn.backward", button: "Restore…", kind: .destructive) { restoreDefaults() }
     }
 
@@ -775,10 +773,5 @@ enum ChromiumRestorePrompt {
 }
 
 enum ChromiumAdvancedSummary {
-    static func assistant(endpoint: String, model: String) -> String {
-        let host = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (host.isEmpty ? "No server set" : host) + " · " + (model.isEmpty ? "no model" : model)
-    }
-
     static func zoomChoices(including current: Double) -> [Double] { Array(Set(AppSettings.zoomPresets + [current])).sorted() }
 }

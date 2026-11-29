@@ -6,24 +6,11 @@ import Foundation
 
 @MainActor
 func runSpaceShareTests() {
-    accountLayoutTests()
     switcherRulesTests()
     spaceShareCodecTests()
     spaceShareHostileTests()
     spaceShareImportTests()
     spaceShareFormatTests()
-}
-
-private func accountLayoutTests() {
-    typealias L = ChromiumAccountLayout
-    for title in L.actionTitles {
-        let width = L.naturalWidth(title: title)
-        check(width >= 60 && width <= 110, "\(title) needs a sensible one-line width (\(width))")
-    }
-    check(L.naturalWidth(title: "Share") > L.naturalWidth(title: "Copy"), "a longer label asks for more width")
-    check(L.rowFits(width: ChromiumIdentityCardView.cardWidth), "Copy, Save and Share fit the 270 pt card on one row")
-    check(!L.rowFits(width: 150), "a card too narrow for the row says so, so the buttons stack instead of wrapping")
-    check(L.minTarget >= 24, "buttons keep a 24 pt target")
 }
 
 private func switcherRulesTests() {

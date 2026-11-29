@@ -95,7 +95,6 @@ func runSettingsPanelsUXTests() {
     // the kit switch keeps its drawn track and reaches the 24 pt target.
     check(PanelKitSwitchMetrics.minTarget >= 24, "the switch's hit area is at least 24 pt")
     check(PanelKitSwitchMetrics.track(compact: true) == CGSize(width: 26, height: 15) && PanelKitSwitchMetrics.track(compact: false) == CGSize(width: 32, height: 18), "the drawn track keeps its size")
-    check(ChromiumAccountLayout.minTarget >= 24, "Account buttons reach 24 pt")
 }
 
 @MainActor private func settingsPanelsWiringTests() {
@@ -112,9 +111,6 @@ func runSettingsPanelsUXTests() {
         check(!source.isEmpty && !source.contains(".toggleStyle(.switch)"), "no system switch in \(path)")
     }
     check(settingsPanelsSource("App/Settings/SettingsPanes.swift").contains("Button(\"Change…\") { chooseFolder() }.buttonStyle(PanelActionStyle(kind: .secondary))"), "Change… takes the kit style")
-    let account = settingsPanelsSource("App/Settings/SettingsAccountPane.swift")
-    check(!account.contains("        }\n        .buttonStyle(PanelActionStyle(kind: .secondary))\n    }"), "the style is not set on the ViewThatFits container")
-    check(account.contains("dismissStatus()") && account.contains("PanelToastCenter.duration"), "the Account status clears itself and can be dismissed")
     check(settingsPanelsSource("App/Settings/SettingsPanes.swift").contains("PanelNotice(kind: .error, text: error) { model.error = nil }"), "the settings error can be dismissed")
 
     let shortcuts = settingsPanelsSource("App/Settings/ShortcutsPanel.swift")

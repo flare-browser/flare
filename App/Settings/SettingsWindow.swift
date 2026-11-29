@@ -7,12 +7,11 @@ import SwiftUI
 
 /// The Settings panes in toolbar order; raw values are the `pane` ids of FlareLayoutShowSettings and `showSettings`.
 enum ChromiumSettingsPane: String, CaseIterable {
-    case account, general, profiles, powerups, shortcuts, advanced
+    case general, profiles, powerups, shortcuts, advanced
 
     /// Flare's own names: the AI and power features page is "Powerups".
     var title: String {
         switch self {
-        case .account: return "Account"
         case .general: return "General"
         case .profiles: return "Profiles"
         case .powerups: return "Powerups"
@@ -23,7 +22,6 @@ enum ChromiumSettingsPane: String, CaseIterable {
 
     var symbol: String {
         switch self {
-        case .account: return "person.crop.circle"
         case .general: return "gearshape"
         case .profiles: return "person.2"
         case .powerups: return "bolt.fill"
@@ -72,7 +70,7 @@ enum ChromiumSettingsPane: String, CaseIterable {
     /// A tab's tooltip: its title, one space, then its shortcut.
     static func tooltip(_ pane: ChromiumSettingsPane) -> String { "\(pane.title) ⌘\(pane.shortcutKey)" }
 
-    /// Command-1 ... Command-6 choose the panes in toolbar order.
+    /// Command-1 ... Command-5 choose the panes in toolbar order.
     var shortcutKey: String { String((Self.allCases.firstIndex(of: self) ?? 0) + 1) }
 
     /// The pane for a shortcut digit; nil for anything but "1" through "8".
@@ -144,7 +142,7 @@ final class ChromiumSettingsNavigation: ObservableObject {
 @MainActor
 enum ChromiumSettingsWindow {
     private static var shown: ChromiumSettingsWindowController?
-    private static var lastPane = ChromiumSettingsPane.account
+    private static var lastPane = ChromiumSettingsPane.general
 
     /// One Settings window. `pane` nil (or unknown) keeps the last pane. `load` returns the owner's settings; `save` writes
     /// through the owner and returns nil or the refusal message; `open` names an existing panel or action: "profiles",
@@ -289,12 +287,11 @@ private struct ChromiumSettingsRootView: View {
 
     @ViewBuilder private var content: some View {
         switch navigation.pane {
-        case .account: ChromiumAccountPane(model: model)
         case .general: ChromiumGeneralPane(model: model)
         case .profiles: ChromiumProfilesPane(model: model)
         case .powerups: ChromiumPowerupsPane(model: model)
         case .shortcuts: ChromiumShortcutsPane(model: model)
-        case .advanced: ChromiumAdvancedPane(model: model) { navigation.pane = $0 }
+        case .advanced: ChromiumAdvancedPane(model: model)
         }
     }
 }

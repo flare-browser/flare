@@ -126,9 +126,7 @@ struct AppSettings: Codable, Equatable {
     var spaceSleep = SpaceSleepInterval.never
 
     var monochromeInterface = false
-    var identityCardDesign = 0
     var showFullAddress = false
-    var displayName = "Flare Explorer"
     var rememberHistory = true
     var allowExternalApps = true
     var chromeTheme = ChromeTheme.sunset
@@ -233,9 +231,7 @@ struct AppSettings: Codable, Equatable {
         case autoArchive
         case spaceSleep
         case monochromeInterface
-        case identityCardDesign
         case showFullAddress
-        case displayName
         case rememberHistory
         case allowExternalApps
         case chromeTheme
@@ -310,9 +306,7 @@ init() {}
         autoArchive = (try? c.decode(AutoArchiveInterval.self, forKey: .autoArchive)) ?? .days7
         spaceSleep = (try? c.decode(SpaceSleepInterval.self, forKey: .spaceSleep)) ?? .never
         monochromeInterface = (try? c.decode(Bool.self, forKey: .monochromeInterface)) ?? false
-        identityCardDesign = (try? c.decode(Int.self, forKey: .identityCardDesign)) ?? 0
         showFullAddress = (try? c.decode(Bool.self, forKey: .showFullAddress)) ?? false
-        displayName = (try? c.decode(String.self, forKey: .displayName)) ?? "Flare Explorer"
         rememberHistory = (try? c.decode(Bool.self, forKey: .rememberHistory)) ?? true
         allowExternalApps = (try? c.decode(Bool.self, forKey: .allowExternalApps)) ?? true
         chromeTheme = (try? c.decode(ChromeTheme.self, forKey: .chromeTheme)) ?? .sunset
@@ -376,11 +370,8 @@ init() {}
     func sanitized() -> AppSettings {
         var out = self
         out.version = Self.currentVersion
-        out.identityCardDesign = min(5, max(0, identityCardDesign))
         out.defaultZoom = defaultZoom.isFinite ? min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, defaultZoom)) : 1.0
         out.homepage = homepage.flatMap { URL(string: $0) }.flatMap(SessionSanitizer.persistableURL)
-        out.displayName = String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
-        if out.displayName.isEmpty { out.displayName = "Flare Explorer" }
         out.themeIntensity = themeIntensity.isFinite ? min(0.85, max(0, themeIntensity)) : Self.defaultThemeIntensity
         out.sidebarWidth = sidebarWidth.isFinite ? SidebarWidthRule.clamped(sidebarWidth) : Self.defaultSidebarWidth
         out.minimumFontSize = minimumFontSize.isFinite ? min(32, max(0, minimumFontSize)) : 0

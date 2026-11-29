@@ -12,12 +12,9 @@ func runMonochromeTests(root: URL) {
     check(explicit.monochromeInterface && explicit.effectiveIconStyle == .monochrome, "explicit monochrome preference remains available")
     restored.monochromeInterface = false
     check(restored.effectiveIconStyle == .sunrise, "explicit opt-in restores saved icon choice")
-    restored.identityCardDesign = 4
     let store = SettingsStore(directory: freshDirectory(root, "mono-settings"))
     try! store.save(restored)
-    check(store.load() == .loaded(restored), "custom theme opt-in and card design survive relaunch")
-    restored.identityCardDesign = 999
-    check(restored.sanitized().identityCardDesign == 5, "card design selection stays within supported variants")
+    check(store.load() == .loaded(restored), "custom theme opt-in survives relaunch")
     var model = BrowserModel.fresh()
     let ws = try! model.addWorkspace(name: "Research", icon: "🪐", color: .purple)
     check(model.workspace(ws)?.plainBadge == "R" && model.workspace(ws)?.icon == "🪐", "chrome hides legacy emoji without deleting icon data")

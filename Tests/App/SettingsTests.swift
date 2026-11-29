@@ -7,18 +7,18 @@ import SwiftUI
 @MainActor
 func runSettingsTests(root: URL) {
     // Pane list and ids.
-    check(ChromiumSettingsPane.allCases.map(\.rawValue) == ["account", "general", "profiles", "powerups", "shortcuts", "advanced"],
+    check(ChromiumSettingsPane.allCases.map(\.rawValue) == ["general", "profiles", "powerups", "shortcuts", "advanced"],
           "settings panes keep the contract order")
     check(ChromiumSettingsPane.resolve("powerups") == .powerups && ChromiumSettingsPane.resolve("nope") == nil && ChromiumSettingsPane.resolve(nil) == nil,
           "an unknown or missing pane id resolves to nothing so the last pane stays")
-    check(Set(ChromiumSettingsPane.allCases.map(\.title)).count == 6 && ChromiumSettingsPane.powerups.title == "Powerups", "pane titles are distinct and keep Flare's Powerups name")
+    check(Set(ChromiumSettingsPane.allCases.map(\.title)).count == 5 && ChromiumSettingsPane.powerups.title == "Powerups", "pane titles are distinct and keep Flare's Powerups name")
     check(ChromiumSettingsPane.allCases.allSatisfy { !$0.symbol.isEmpty }, "every pane has a symbol")
     check(ChromiumSettingsPane.windowHeight(available: 500) == 440 && ChromiumSettingsPane.windowHeight(available: 2000) == ChromiumSettingsPane.standardHeight
           && ChromiumSettingsPane.windowHeight(available: 100) == ChromiumSettingsPane.minimumSize.height,
           "one window height for every pane, shortened for small screens but never below the minimum")
-    check(ChromiumSettingsPane.allCases.map(\.shortcutKey) == ["1", "2", "3", "4", "5", "6"]
-          && ChromiumSettingsPane.forShortcut("4") == .powerups && ChromiumSettingsPane.forShortcut("0") == nil && ChromiumSettingsPane.forShortcut("9") == nil && ChromiumSettingsPane.forShortcut("x") == nil,
-          "Command-1 through Command-8 map to the panes in order")
+    check(ChromiumSettingsPane.allCases.map(\.shortcutKey) == ["1", "2", "3", "4", "5"]
+          && ChromiumSettingsPane.forShortcut("3") == .powerups && ChromiumSettingsPane.forShortcut("0") == nil && ChromiumSettingsPane.forShortcut("9") == nil && ChromiumSettingsPane.forShortcut("x") == nil,
+          "Command-1 through Command-5 map to the panes in order")
     check(!ChromiumScrollFade.hasMore(content: 400, viewport: 500, offset: 0) && ChromiumScrollFade.hasMore(content: 900, viewport: 500, offset: 0)
           && !ChromiumScrollFade.hasMore(content: 900, viewport: 500, offset: 395), "the bottom fade shows only while content continues below")
     check(ChromiumRestorePrompt.confirmed(.alertSecondButtonReturn) && !ChromiumRestorePrompt.confirmed(.alertFirstButtonReturn) && !ChromiumRestorePrompt.confirmed(.cancel),
@@ -36,7 +36,7 @@ func runSettingsTests(root: URL) {
     check(Set(engine.map(\.rawValue)).count == engine.count && Set(engine.map(\.url)).count == engine.count && engine.allSatisfy { $0.url.hasPrefix("chrome://") && !$0.title.isEmpty },
           "engine page names and targets are distinct chrome:// addresses")
     check(ChromiumEnginePage.page(named: "chromeSettings")?.url == "chrome://settings/" && ChromiumEnginePage.page(named: "chromeExtensions")?.url == "chrome://extensions/"
-          && ChromiumEnginePage.page(named: "profiles") == nil && !ChromiumEnginePage.rows.contains(.settings) && ChromiumEnginePage.rows.count == engine.count - 1,
+          && ChromiumEnginePage.page(named: "profiles") == nil && Set(ChromiumEnginePage.rows) == Set(engine).subtracting([.settings, .downloads, .flags]) && ChromiumEnginePage.rows.count == engine.count - 3,
           "engine open names map to their pages and never collide with Flare's panel names")
 
     // Adapter update semantics against a fake owner.
@@ -59,8 +59,8 @@ func runSettingsTests(root: URL) {
     refusal = nil
     model.update { $0.showToolbar = true }
     check(model.values.showToolbar && model.error == nil, "a later accepted edit clears the error")
-    model.update { $0.displayName = "  Ada  " }
-    check(model.values.displayName == "Ada", "values mirror the owner's sanitized copy")
+    model.update { $0.assistantModel = "  llama  " }
+    check(model.values.assistantModel == "llama", "values mirror the owner's sanitized copy")
     owner.reduceMotion = true
     model.reload()
     check(model.values.reduceMotion, "reload picks up changes made elsewhere")
@@ -86,14 +86,10 @@ func runSettingsTests(root: URL) {
     check(ChromiumSettingsModel.homepageEdit("javascript:alert(1)").problem != nil, "an unusable start page is refused with a message")
     check(model.setHomepage("example.com") == nil && model.values.homepage != nil, "a good start page saves through the owner")
 
-    // Account and summaries.
-    check(ChromiumAccountRules.committedName("  ") == "Flare Explorer" && ChromiumAccountRules.committedName(" Ada ") == "Ada", "the display name is trimmed with a default")
-    check(!ChromiumAccountRules.canCommit(draft: " Ada ", current: "Ada") && ChromiumAccountRules.canCommit(draft: "Bo", current: "Ada"), "Save Name is enabled only for a different name")
-    check(ChromiumIdentityCardController.fileName(for: "Ada/Lovelace: 1").hasSuffix("Ada-Lovelace--1.png"), "the card file name is made safe")
     check(ChromiumLinksSummary.siteSearches([]) == "No site searches" && ChromiumLinksSummary.siteSearches(["A", "B", "C", "D"]) == "4 site searches: A, B, C and more", "site search summaries")
     check(ChromiumLinksSummary.shortcutOverrides(0).contains("default") && ChromiumLinksSummary.shortcutOverrides(2) == "2 shortcuts have been changed.", "shortcut override summaries")
     check(ChromiumIconChoices.styles(monochrome: true) == [.monochrome] && ChromiumIconChoices.styles(monochrome: false) == FlareIconStyle.allCases, "icon choices follow the monochrome interface")
-    check(ChromiumAdvancedSummary.zoomChoices(including: 1.33).contains(1.33) && ChromiumAdvancedSummary.assistant(endpoint: " ", model: "") == "No server set · no model", "advanced summaries")
+    check(ChromiumAdvancedSummary.zoomChoices(including: 1.33).contains(1.33), "advanced summaries")
 
     flareSettingsKitTests()
 }
