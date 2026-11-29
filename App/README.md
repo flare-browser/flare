@@ -17,7 +17,7 @@ The scripts do not install or upgrade these tools. Set `CMAKE` to a CMake execut
 
 ```sh
 ./Tools/fetch-chromium.sh
-export CEF_ROOT="$PWD/build/dependencies/cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_macosarm64"
+export CEF_ROOT="$PWD/build/dependencies/cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_macosarm64"
 ./Tools/build-app.sh
 ```
 
