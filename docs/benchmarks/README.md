@@ -34,6 +34,22 @@ File: [`2026-11-29-chrome.json`](2026-11-29-chrome.json).
 Chrome starts faster and used less memory with ten sites; Flare uses about a quarter less at rest. Safari and Brave
 were not measured.
 
+## Flare 1.1.0, Chrome and Brave, 29 November 2026 (evening)
+
+The same Mac and Orbit's script, unchanged, with Flare 1.0.0 run again beside 1.1.0. The Mac was busy with other work
+(load average about 14 throughout), so treat small differences as noise; every browser ran under the same load.
+File: [`2026-11-29-1.1.0.json`](2026-11-29-1.1.0.json).
+
+| Median | Flare 1.1.0 | Flare 1.0.0 | Chrome 158 | Brave 158 |
+|---|---|---|---|---|
+| Launch, to a visible window | 0.38 s | 0.45 s | 0.37 s | 0.36 s |
+| Memory with example.com open | 255 MB | 309 MB | 414 MB | 212 MB |
+| Memory with ten sites open | 1,724 MB | 1,474 MB | 1,304 MB | 1,658 MB |
+
+Flare 1.1.0 opens about as fast as Chrome and Brave and uses less memory with one page than 1.0 and Chrome; Brave uses
+the least. With ten sites open Flare 1.1.0 used the most of the four, and more than 1.0.0 in this run. Safari was not
+measured.
+
 ## How it measures
 
 - **Launch** runs from the moment the kernel started the process to the first window of at least 400 × 300 points

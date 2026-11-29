@@ -100,7 +100,8 @@ Settings provides editable menu shortcuts and a custom global Quick Window short
 
 ## Performance
 
-On a MacBook Air (M3), Flare 1.0.0 shows its window 0.57 s after launch and uses 307 MB with one page open (medians;
+On a MacBook Air (M3), Flare 1.1.0 shows its window 0.38 s after launch and uses 255 MB with one page open; Chrome 158 used
+414 MB and Brave 212 MB. With ten sites open Flare used the most of the three (medians;
 [method and every reading](docs/benchmarks/README.md)). Measure your own build with `swift Tools/bench.swift --app build/Flare.app`.
 
 ## Data and privacy
