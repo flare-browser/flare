@@ -1,6 +1,8 @@
 # Homebrew tap for Flare
 
 ```sh
+brew tap flare-browser/flare
+brew trust flare-browser/flare   # newer Homebrew asks to trust taps that aren't its own
 brew install --cask flare-browser/flare/flare
 ```
 
