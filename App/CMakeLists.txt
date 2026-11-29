@@ -10,6 +10,9 @@ endif()
 set(CMAKE_MODULE_PATH ${CEF_ROOT}/cmake)
 set(USE_SANDBOX ON CACHE BOOL "Sandbox is required" FORCE)
 find_package(CEF REQUIRED)
+# Debug info for the release dSYMs (Tools/build-app.sh strips it from the shipped binaries). Source paths are recorded
+# relative to the CEF distribution and this repository, so no build machine's paths end up in the app.
+add_compile_options(-g "-ffile-prefix-map=${CEF_ROOT}=cef" "-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/..=flare")
 add_subdirectory(${CEF_LIBCEF_DLL_WRAPPER_PATH} libcef_dll_wrapper)
 SET_CEF_TARGET_OUT_DIR()
 set(CEF_TARGET Flare)
@@ -32,7 +35,7 @@ foreach(index RANGE ${FLARE_LAYOUT_SOURCE_LAST})
 endforeach()
 set(FLARE_LAYOUT_LIBRARY "${CMAKE_CURRENT_BINARY_DIR}/libFlareLayout.dylib")
 add_custom_command(OUTPUT "${FLARE_LAYOUT_LIBRARY}"
-  COMMAND "${FLARE_SWIFTC}" -O -module-name FlareLayout -emit-library
+  COMMAND "${FLARE_SWIFTC}" -O -g -debug-prefix-map "${CMAKE_CURRENT_SOURCE_DIR}/..=flare" -module-name FlareLayout -emit-library
     -target "${PROJECT_ARCH}-apple-macosx${CEF_TARGET_SDK}"
     ${FLARE_LAYOUT_SOURCES} -Xlinker -install_name -Xlinker "@rpath/libFlareLayout.dylib"
     -o "${FLARE_LAYOUT_LIBRARY}"

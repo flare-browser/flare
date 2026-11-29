@@ -64,3 +64,15 @@ See [Homebrew’s security documentation](https://docs.brew.sh/Supply-Chain-Secu
 Notarisation tooling for the Chromium shell does not exist yet. The earlier WebKit app's
 `notarize-app.sh` is archived outside this tree. Signing and notarising a CEF bundle (framework, helpers
 and hardened-runtime entitlements) needs its own review before any binary release.
+
+### Crash reports
+
+The build writes dSYMs for Flare and `libFlareLayout.dylib` to `build/app/symbols`. Keep them for every
+release, next to the release archive (for example copy them to `build/releases/symbols-<version>/`).
+The engine framework is symbolicated from the unstripped CEF download, so keep that too.
+
+Symbolicate a user's `.ips` crash report with:
+
+    Tools/symbolize-crash.py CRASH.ips --symbols build/releases/symbols-<version> --cef-root <cef dir>
+
+Without `--symbols` it searches `build/app/symbols` and `build/releases/symbols-*`.

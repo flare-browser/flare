@@ -32,10 +32,19 @@ mkdir -p "$APP/Contents/Resources"
 cp "$CEF_ROOT/LICENSE.txt" "$APP/Contents/Resources/CEF-LICENSE.txt"
 cp LICENSE "$APP/Contents/Resources/Flare-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+# Keep dSYMs for Flare's own binaries (Tools/symbolize-crash.py). CEF is not dsymutil'd: strip keeps its LC_UUID, so the unstripped framework in $CEF_ROOT symbolicates it.
+rm -rf "$BUILD_DIR/symbols"
+mkdir -p "$BUILD_DIR/symbols"
+dsymutil "$APP/Contents/MacOS/Flare" -o "$BUILD_DIR/symbols/Flare.dSYM"
+# swiftc links in one step and deletes its object files, writing the library's dSYM itself when built with -g.
+if [ -d "$BUILD_DIR/libFlareLayout.dylib.dSYM" ]; then cp -R "$BUILD_DIR/libFlareLayout.dylib.dSYM" "$BUILD_DIR/symbols/"
+else dsymutil "$APP/Contents/Frameworks/libFlareLayout.dylib" -o "$BUILD_DIR/symbols/libFlareLayout.dylib.dSYM"; fi
 # Drop local symbols and debug info from the shipped binaries (the engine framework is most of the app's size).
 # Stripping before signing; FLARE_KEEP_SYMBOLS=1 keeps them for local crash debugging.
 if [ "${FLARE_KEEP_SYMBOLS:-0}" != 1 ]; then
   strip -x -S "$FW/Chromium Embedded Framework" "$APP/Contents/Frameworks/libFlareLayout.dylib"
+  # The executable keeps its symbol table; -S drops only the debug map, which names this machine's object files.
+  strip -S "$APP/Contents/MacOS/Flare"
 fi
 for library in "$FW"/Libraries/*.dylib; do codesign --force --sign - "$library"; done
 codesign --force --sign - "$FW"
