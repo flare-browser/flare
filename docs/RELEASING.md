@@ -2,7 +2,7 @@
 
 Use a current Apple toolchain with a macOS 15.4 or newer SDK.
 The app deployment target remains macOS 13; feature availability varies by system version.
-The GitHub verification workflow selects Xcode 16.4 on the macOS 15 runner.
+The GitHub verification workflow runs on the macOS 26 runner with its newest Xcode.
 
 1. Run `Tools/test-core.sh` and `Tools/test-app.sh` after all source changes are complete.
 2. Build the shell with `Tools/build-app.sh` and run the windowed smoke suite for affected workflows.

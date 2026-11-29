@@ -98,11 +98,11 @@ Settings provides editable menu shortcuts and a custom global Quick Window short
 
 ## Data and privacy
 
-Flare stores its documents in `~/Library/Application Support/Flare/`.
-Use `FLARE_DATA_DIR` for an isolated development profile:
+The packaged app keeps everything in `~/Library/Application Support/FlareChromiumPreview/` (the name dates from
+the preview and is kept so existing profiles carry over). Use `--flare-data-root` for an isolated development profile:
 
 ```sh
-FLARE_DATA_DIR=/tmp/flare-development "build/Flare.app/Contents/MacOS/Flare"
+"build/Flare.app/Contents/MacOS/Flare" --flare-data-root=/tmp/flare-development
 ```
 
 Browsing, search, enabled suggestions, and linked-page previews can make network requests.

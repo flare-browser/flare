@@ -1,7 +1,8 @@
 # Data storage
 
-Everything lives in `~/Library/Application Support/Flare/` (override with `FLARE_DATA_DIR`), mode `0600` in a `0700` folder,
-written atomically.
+The packaged app keeps everything in `~/Library/Application Support/FlareChromiumPreview/`; development and test launches
+name their own folder with `--flare-data-root` (the headless store tests use `FLARE_DATA_DIR`). Files are mode `0600` in a
+`0700` folder, written atomically.
 
 - `browser-document.json` (version 1): shared normal-window layout, split trees, and incorporated legacy-window IDs.
 - `window-selection.json` (version 1): one window's Space and page selection, without duplicate saved tabs.
@@ -42,4 +43,3 @@ written atomically.
   shows a notice. When it next saves, it first copies the unreadable file to `session.preserved-<time>.json` (or
   `settings.preserved-<time>.json`). So the bytes are kept, but the live file is replaced by the new one.
 - Save failures appear as a dismissible notice in the sidebar.
-

@@ -48,13 +48,12 @@ source is used.
 ## Run
 
 ```sh
-FLARE_DATA_DIR=/tmp/flare-development \
-build/app/Release/Flare.app/Contents/MacOS/Flare --flare-url=https://example.com
+build/app/Release/Flare.app/Contents/MacOS/Flare --flare-data-root=/tmp/flare-development --flare-url=https://example.com
 ```
 
-`FLARE_DATA_DIR` selects the data directory. Use a separate one for development; the default is
-`~/Library/Application Support/Flare/`. The older `--flare-data-root=PATH` switch selects the same kind of
-directory. It must be empty on first use. The app writes an ownership marker, uses its own Chromium profile and
+`--flare-data-root=PATH` selects the data directory. A development build needs one; only the packaged app
+(`FlareUseDefaultProfile`) opens `~/Library/Application Support/FlareChromiumPreview/` by default, and on that profile it
+refuses `--remote-debugging-port`, `--remote-debugging-pipe` and `--load-extension`. The directory must be empty on first use. The app writes an ownership marker, uses its own Chromium profile and
 refuses a nonempty directory it does not own. It never reads or changes other browser profiles, and cookies and
 sign-ins do not transfer from other browsers.
 

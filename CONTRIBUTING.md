@@ -13,7 +13,7 @@ Install Apple's Command Line Tools. Run the checks from the repository root:
 
 The shell build is described in [README.md](README.md#build) and [App/README.md](App/README.md).
 
-Use a separate `FLARE_DATA_DIR` for interactive work.
+Use a separate `--flare-data-root` for interactive work.
 Never use a contributor's daily browsing profile as test data.
 
 The main directories are:

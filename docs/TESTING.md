@@ -9,7 +9,7 @@ Run checks from the repository root on macOS with Command Line Tools installed.
 | `Tools/test-nested-layout.sh` | Nested split engine model and ABI against a patched source tree |
 | `Tools/smoke.mjs` | Windowed runtime smoke suite for the packaged shell (opens the app) |
 
-`Tools/test-core.sh` passes 1,535 checks after the WebKit-era sources and the tests that only exercised them were removed.
+`Tools/test-core.sh` passes 1,272 checks after the WebKit-era sources and the tests that only exercised them were removed.
 The removed WebKit-backed integration tests (tabs, splits, Peek, logins, autofill, native extensions, downloads) have no replacement in the core suite; the Chromium shell and engine suites above cover the shell.
 The compatibility checks cover extension package fingerprints, WAL history reads, and bookmark round trips.
 The sidebar destination check passed 13 assertions; the split-view check passed 49.
@@ -30,7 +30,7 @@ Unpacked extension loading requires macOS 15.4. Extension action popover present
 
 ## Live window checks (2026-10-26)
 
-A scratch copy of the app (`FLARE_DATA_DIR` isolated, pages on a loopback server) was driven with real HID events:
+A scratch copy of the app (its own `--flare-data-root`, pages on a loopback server) was driven with real HID events:
 
 - Sidebar tab drag starts, previews an insertion line or a split, reorders, and joins a split.
   An `onDrop` delegate on the row had stopped every drag from starting; rows now use `dropDestination`.
@@ -66,4 +66,4 @@ They are not part of the default self-test.
 Local model probes need an already installed model and a running loopback server.
 The translation probe uses an installed language pair and never requests a download.
 
-Use an isolated `FLARE_DATA_DIR` for visible app tests. Never store personal browser data in this repository.
+Use an isolated `--flare-data-root` for visible app tests. Never store personal browser data in this repository.
