@@ -1,15 +1,16 @@
 # Roadmap
 
-Flare is an early preview built on CEF (Chromium). It is not a production-certified browser distribution.
+Flare 1.0 is public. Releases are ad-hoc signed and not notarized, and they update themselves through the signed feed
+described in [RELEASING.md](RELEASING.md).
 
-## Before a first public binary
+## Next
 
 | Area | Work |
 |---|---|
-| Distribution | Developer ID signing, notarization and signed auto-updates. Today's builds are ad-hoc signed, so macOS asks for the Keychain password again after each rebuild. |
-| Engine | Publish a reproducible way to build the patched CEF (`Chromium/cef-patches`) or a prebuilt engine download. |
-| Reliability | Pass the [manual smoke checklist](SMOKE-CHECKLIST.md) (new tab, search, close/reopen, Spaces, split, find, downloads, sign-in) on every build. |
-| First run | One-step import from Chrome and Safari. |
+| Engine | Track Chromium stable more closely. The `engine-update` issue opens when Flare falls behind. |
+| Distribution | Developer ID signing and notarization, so the first launch needs no workaround. |
+| Engine builds | A reproducible way to build the patched CEF (`Chromium/cef-patches`), or a prebuilt engine download. |
+| Reliability | The [manual smoke checklist](SMOKE-CHECKLIST.md) on every packaged build. |
 
 ## Later
 
@@ -23,4 +24,4 @@ Flare is an early preview built on CEF (Chromium). It is not a production-certif
 | Content blocking | Built-in ad and tracker blocking. |
 | Accessibility | Full VoiceOver, keyboard and trackpad acceptance passes. |
 
-No Flare account or hosted service is required, and none is planned for the current scope.
+No Flare account or hosted service is planned.

@@ -141,7 +141,7 @@ private final class ChromiumImportCapacity: ObservableObject {
 /// Pure presentation rules of the Import window.
 enum ChromiumImportCopy {
     static let subtitle = "Bookmarks or sidebar items become new Spaces, added after the ones you have. Passwords, cookies and extensions stay behind."
-    static let history = "History import is not available in this preview yet."
+    static let history = "History import isn't available yet."
 
     /// System Settings › Privacy & Security › Full Disk Access.
     @MainActor static func openFullDiskAccess() {

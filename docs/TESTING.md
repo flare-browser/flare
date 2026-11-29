@@ -10,8 +10,7 @@ Run checks from the repository root on macOS with Command Line Tools installed.
 | `Tools/smoke.mjs` | Windowed runtime smoke suite for the packaged shell (opens the app) |
 | `Tools/bench.swift` | Launch time and memory against other Chromium browsers (opens windows); method and results in `docs/benchmarks/` |
 
-`Tools/test-core.sh` passes 1,272 checks after the WebKit-era sources and the tests that only exercised them were removed.
-The removed WebKit-backed integration tests (tabs, splits, Peek, logins, autofill, native extensions, downloads) have no replacement in the core suite; the Chromium shell and engine suites above cover the shell.
+`Tools/test-core.sh` runs 1,272 checks. Tabs, splits, Peek, logins, autofill, extensions and downloads are covered by the shell and engine suites, not the core suite.
 The compatibility checks cover extension package fingerprints, WAL history reads, and bookmark round trips.
 The sidebar destination check passed 13 assertions; the split-view check passed 49.
 Current generated logs belong under `build/` and are excluded from source releases.
@@ -25,40 +24,16 @@ Native media, VoiceOver, long sessions, authenticated integrations, and broad we
 Saved-form and address autofill behavior is not covered by the core suite; it needs checks against the Chromium shell.
 
 The arm64 development build runs with a macOS 13 deployment target.
-Recent verification ran on macOS 27; older supported systems and Intel runtime behavior remain unverified.
+Testing so far has been on recent macOS; older supported versions have had less coverage. Intel Macs aren't supported.
 Named persistent Profiles require macOS 14. Page translation requires macOS 15.
 Unpacked extension loading requires macOS 15.4. Extension action popover presentation and third-party extension compatibility remain unverified.
 
-## Live window checks (2026-10-26)
+## Checked by hand
 
-A scratch copy of the app (its own `--flare-data-root`, pages on a loopback server) was driven with real HID events:
-
-- Sidebar tab drag starts, previews an insertion line or a split, reorders, and joins a split.
-  An `onDrop` delegate on the row had stopped every drag from starting; rows now use `dropDestination`.
-- The interface accent follows the Space theme in the window and in Settings.
-- Settings ▸ Powerups: clicking a row toggles it; clicking its switch toggles once.
-- Full screen, and immersive full screen with the sidebar hidden; the corner button appears on hover.
-- Media (a generated 20 s H.264/AAC clip on the loopback server): playback shows the speaker in the sidebar row;
-  leaving the tab starts automatic Picture in Picture and shows the sidebar mini player. The mini player's title had been
-  squeezed to "V…" beside five controls; it now uses two rows.
-- Real streaming site (YouTube, Big Buck Bunny, signed out): playback is detected after the player starts (about 12 s from load),
-  the tab row shows the speaker, leaving the tab opens automatic Picture in Picture, and the sidebar mini player shows the title
-  with pause, mute, Picture in Picture and AirPlay controls.
-- Dragging the sidebar edge resizes it and saves the width.
-- Mini player: Pause shows "Paused" and a play button; Mute switches both the player and the sidebar row to the muted speaker.
-- ⌘⇧2 across a four-pane split: the card holds exactly the selected area, spanning two panes.
-- Sidebar density at 2×: rows are 36 pt on a 41 pt pitch, with 14 pt regular titles, bare 16 pt site icons and
-  10 pt corners; Favorite tiles are 47 pt with 8 pt gaps. The earlier 34/37 pt rows, 13 pt medium titles and tiled 18 pt
-  icons were replaced.
-- Window chrome at 2× (2026-10-28): the page card sits 10 pt from the window's top, right and bottom edges with
-  corners of about 6 pt (it was 8 pt and 9 pt); a pixel scan of the window confirms the 10 pt inset. In an inactive window
-  both keep their theme colours and grey the window controls.
-- Motion (screen recordings timed per frame, 2026-10-28): the sidebar toggle completes in about 0.10–0.17 s. The
-  sidebar spring reached position at about 0.18 s but kept redrawing for 0.5 s; the chrome animation is now
-  a 0.18 s ease-out and a re-recording shows hide and show each finishing in 0.18 s.
-
-Not yet checked live: Space swipes on a trackpad, AirPlay (needs a receiver), light-mode materials, and
-motion for Peek, splits and Space swipes.
+Some behavior only shows with a real mouse, trackpad or screen: sidebar drags, full screen, Picture in Picture and the
+mini player, sidebar resizing and animation timing. Check these in a visible window with its own `--flare-data-root`,
+using the [smoke checklist](SMOKE-CHECKLIST.md). Space swipes on a trackpad, AirPlay and light-mode materials need the
+same treatment.
 
 ## Optional local framework probes
 
