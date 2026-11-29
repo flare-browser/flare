@@ -24,6 +24,7 @@
     "0021-flare-webauthn-opaque-origin.patch",
     "0022-flare-no-chrome-session-restore.patch",
     "0023-flare-adopt-stray-browser-windows.patch",
-    "0024-flare-thin-split.patch"
+    "0024-flare-thin-split.patch",
+    "0025-flare-find-scrolls-to-match.patch"
   ]
 }

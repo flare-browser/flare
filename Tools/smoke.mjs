@@ -1058,7 +1058,7 @@ try {
         const top = await scrollY();
         await findCommand('find next');
         bar = await findState(f=>f.index===2,'second match');
-        check(bar.label==='2 of 3' && await until(async()=>await scrollY()>top+900,'scrolled to the second match'),'⌘G moves to the second match and the page scrolls to it');
+        check(bar.label==='2 of 3' && await until(async()=>await scrollY()>top+900,'scrolled to the second match').catch(async e=>{throw new Error(`${e.message} (scrollY ${top} -> ${await scrollY()}; ${JSON.stringify(await app.cdp.evaluate(app.page,'({h:innerHeight,doc:document.documentElement.scrollHeight,sel:String(getSelection()),hl:CSS.highlights?.size})'))})`)}),'⌘G moves to the second match and the page scrolls to it');
         await findCommand('find next');
         await findState(f=>f.index===3,'third match');
         await findCommand('find next');

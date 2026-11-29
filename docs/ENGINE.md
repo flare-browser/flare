@@ -24,12 +24,12 @@ launched faster. The engine choice is not what limits Flare today; update speed,
 
 ## Patches
 
-24 patches, 6,106 lines. They fall into three groups by how often an engine update breaks them:
+25 patches, 6,115 lines. They fall into three groups by how often an engine update breaks them:
 
 | Group | Patches | Breaks when |
 |---|---|---|
 | Chromium patches, added to CEF's `patch/patch.cfg` | 0002, 0004, 0006, 0007, 0011, 0012, 0013, 0015, 0021, 0022, 0023, 0024 | Chromium changes the lines they touch (most likely) |
-| Edits to CEF's own files | 0001, 0003, 0009, 0016, 0018, 0019, 0020, 0023 | CEF changes those files |
+| Edits to CEF's own files | 0001, 0003, 0009, 0016, 0018, 0019, 0020, 0023, 0025 | CEF changes those files |
 | New files exporting `flare_*` functions | 0005, 0008, 0010, 0014, 0017 (and parts of 0004, 0015, 0020) | A Chromium API they call changes; shows up only when compiling |
 
 `0007-flare-nested-live-splits` is 2,178 lines, over a third of the total, and most of the Chromium 158 port's
@@ -45,6 +45,7 @@ Worth doing when next touching them:
   scripts); 0018 and 0019 (resumable downloads). Fewer, larger patches are not less work to port, but each port
   rewrites one patch instead of three.
 - On Chromium 158, check whether 0021 is still needed: Chromium removed the `DCHECK` it replaced.
+- 0025 fixes a CEF 158 bug (Find never scrolled to matches); report it to CEF and drop it when fixed there.
 - 0003 and 0009 fix CEF behaviour in tabbed Chrome-style views and could be proposed to CEF.
 
 ## Updating the engine

@@ -237,3 +237,12 @@ What it changes: split panes fill the page card: no content inset or padding, a 
 match the card, and a 1 px focus outline (`flare_thin_split.patch`).
 
 Why: Chromium's split margins doubled the inset Flare's page card already has.
+
+## 0025-flare-find-scrolls-to-match
+
+A fix for CEF 158 itself, not a Flare feature. Chromium 158 added `scroll_to_match` to
+`FindTabHelper::StartFinding`, before `run_synchronously_for_testing`. `CefBrowserHostBase::Find` still passes five
+arguments, so its `/*run_synchronously_for_testing=*/false` landed in `scroll_to_match`: Find counted and highlighted
+matches but never scrolled to them. The patch passes `scroll_to_match` explicitly. Found by the smoke suite's
+"⌘G moves to the second match and the page scrolls to it" (scrollY stayed 0). Drop it once CEF passes the argument.
+
