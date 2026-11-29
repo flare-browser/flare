@@ -64,7 +64,16 @@ def digest(path):
 
 # Record the exact executable and engine before signing the outer bundle.
 framework = app / 'Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework'
+# Which source and engine this is, so a build in someone's hands can be traced back.
+repository = Path(__file__).resolve().parent.parent
+def git(*command):
+    done = subprocess.run(['git', '-C', str(repository), *command], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else None
+lock = repository / 'Chromium/cef.lock.json'
 manifest = {'packagedAt': now.isoformat(), 'defaultProfile': 'FlareChromiumPreview',
+            'version': values.get('CFBundleShortVersionString'), 'sourceCommit': git('rev-parse', 'HEAD'),
+            'sourceModified': bool(git('status', '--porcelain', '--untracked-files=no')),
+            'engine': json.loads(lock.read_text()).get('version') if lock.exists() else None,
             'preSigningExecutableSHA256': digest(app / 'Contents/MacOS' / values['CFBundleExecutable']),
             'engineSHA256': digest(framework)}
 resources = app / 'Contents/Resources'
