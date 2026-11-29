@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question
+    url: https://github.com/flare-browser/flare/discussions/categories/q-a
+    about: Ask how something works.
+  - name: Security problem
+    url: https://github.com/flare-browser/flare/security/advisories/new
+    about: Report it privately. Don't open a public issue.
+  - name: Homebrew install problem
+    url: https://github.com/flare-browser/homebrew-flare/issues
+    about: Problems with the cask itself.
