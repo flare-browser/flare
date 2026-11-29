@@ -1,8 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index 8b7c19e..d449308 100644
+index 617f234..61f3945 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -572,6 +572,7 @@ source_set("libcef_static") {
+@@ -602,6 +602,7 @@ source_set("libcef_static") {
      "libcef/browser/chrome/flare_minimum_font.cc",
      "libcef/browser/chrome/flare_minimum_font.h",
      "libcef/browser/chrome/flare_frame_scripts.cc",
@@ -12,7 +12,7 @@ index 8b7c19e..d449308 100644
      "libcef/browser/chrome/chrome_browser_host_impl.cc",
 diff --git a/libcef/browser/chrome/flare_downloads.cc b/libcef/browser/chrome/flare_downloads.cc
 new file mode 100644
-index 0000000..4b72e06
+index 0000000..93cf09e
 --- /dev/null
 +++ b/libcef/browser/chrome/flare_downloads.cc
 @@ -0,0 +1,137 @@
@@ -154,7 +154,7 @@ index 0000000..4b72e06
 +  return 1;
 +}
 diff --git a/libcef/browser/download_manager_delegate_impl.cc b/libcef/browser/download_manager_delegate_impl.cc
-index e5363cc..49dcd41 100644
+index e5363cc..3e61892 100644
 --- a/libcef/browser/download_manager_delegate_impl.cc
 +++ b/libcef/browser/download_manager_delegate_impl.cc
 @@ -19,6 +19,7 @@

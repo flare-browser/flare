@@ -1,6 +1,8 @@
 # Flare's CEF patches
 
-The lock now selects CEF 156.0.26 / Chromium 156.0.8078.88 (commit `8ea0c73`), the newest macOS arm64 stable entry in the [CEF build index](https://cef-builds.spotifycdn.com/index.json) checked on 2026-11-08. The downloaded standard archive matched the index SHA-1 and the SHA-256 in the lock. All four Flare patches applied in order to an isolated CEF checkout at that revision; the two embedded Chromium patches also applied to the corresponding upstream Chromium files. This is source-level validation only, not a new compiled or runtime-tested engine.
+The lock now selects CEF 158.0.6 / Chromium 158.0.8127.89 (commit `23f1736`). All 24 Flare patches apply in order to a clean CEF checkout at that revision, and CEF's own `tools/patcher.py` applied the full list (129 patches: CEF's and Flare's) to the matching Chromium tree with none failing. Only 0021 needed a code change: Chromium 158 no longer has the `DCHECK(!caller_origin.opaque())` it replaced, so the patch now returns early for an opaque origin in `GetWebAuthnRequestProxyIfActive`; the rest moved only by line offsets. This is source-level validation only, not a compiled or runtime-tested engine.
+
+Before that, the lock selected CEF 156.0.26 / Chromium 156.0.8078.88 (commit `8ea0c73`), checked the same way on 2026-11-08.
 
 A separate stock 156.0.26 preview compiled and passed the 16-check `--native --views-only` smoke test on retry. The first attempt timed out waiting for page width after showing the sidebar again, after 11 checks passed; the cause is unconfirmed. The stock build, smoke and retry-smoke logs were kept locally under `build/`. The stock test does not cover patched tab behavior.
 

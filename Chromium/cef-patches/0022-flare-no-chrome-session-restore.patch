@@ -1,8 +1,8 @@
 diff --git a/patch/patch.cfg b/patch/patch.cfg
-index fb9a4e399..d4e0efd80 100644
+index 8bac8af..87733b1 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -958,4 +958,9 @@ patches = [
+@@ -964,4 +964,9 @@ patches = [
      # Flare: an opaque caller origin asking IsUVPAA must not abort on a DCHECK.
      'name': 'flare_webauthn_opaque_origin',
    },
@@ -14,7 +14,7 @@ index fb9a4e399..d4e0efd80 100644
  ]
 diff --git a/patch/patches/flare_no_session_restore.patch b/patch/patches/flare_no_session_restore.patch
 new file mode 100644
-index 000000000..93136a65a
+index 0000000..586166f
 --- /dev/null
 +++ b/patch/patches/flare_no_session_restore.patch
 @@ -0,0 +1,30 @@

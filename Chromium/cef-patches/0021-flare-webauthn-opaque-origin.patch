@@ -1,8 +1,8 @@
 diff --git a/patch/patch.cfg b/patch/patch.cfg
-index 9d33f27..fb9a4e3 100644
+index 9bb749e..8bac8af 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -954,4 +954,8 @@ patches = [
+@@ -960,4 +960,8 @@ patches = [
      # placed at the anchor Flare registered (flare_extension_popup.cc).
      'name': 'flare_extension_open_popup',
    },
@@ -13,21 +13,20 @@ index 9d33f27..fb9a4e3 100644
  ]
 diff --git a/patch/patches/flare_webauthn_opaque_origin.patch b/patch/patches/flare_webauthn_opaque_origin.patch
 new file mode 100644
-index 0000000..d307f4c
+index 0000000..15cf06a
 --- /dev/null
 +++ b/patch/patches/flare_webauthn_opaque_origin.patch
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,16 @@
 +diff --git content/browser/webauth/authenticator_common_impl.cc content/browser/webauth/authenticator_common_impl.cc
-+index 2a61a295d8..a111f37bbc 100644
++index 9e4649349b..0ff7133994 100644
 +--- content/browser/webauth/authenticator_common_impl.cc
 ++++ content/browser/webauth/authenticator_common_impl.cc
-+@@ -3542,7 +3542,11 @@ void AuthenticatorCommonImpl::EnableRequestProxyExtensionsAPISupport() {
++@@ -3552,6 +3552,11 @@ void AuthenticatorCommonImpl::EnableRequestProxyExtensionsAPISupport() {
 + WebAuthenticationRequestProxy*
 + AuthenticatorCommonImpl::GetWebAuthnRequestProxyIfActive(
 +     const url::Origin& caller_origin) {
-+-  DCHECK(!caller_origin.opaque());
 ++  // Flare: opaque origins (sandboxed frames, data: URLs) can reach this through
-++  // IsUVPAA; never proxy them instead of aborting on a DCHECK.
+++  // IsUVPAA; never proxy them.
 ++  if (caller_origin.opaque()) {
 ++    return nullptr;
 ++  }

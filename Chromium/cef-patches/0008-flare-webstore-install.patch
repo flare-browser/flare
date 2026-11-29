@@ -1,8 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index febb1c9..809eee6 100644
+index e84d869..470c63b 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -566,6 +566,7 @@ source_set("libcef_static") {
+@@ -596,6 +596,7 @@ source_set("libcef_static") {
      "libcef/browser/chrome/chrome_browser_delegate.h",
      "libcef/browser/chrome/flare_tabbed_views.h",
      "libcef/browser/chrome/flare_extension_actions.cc",
@@ -12,7 +12,7 @@ index febb1c9..809eee6 100644
      "libcef/browser/chrome/chrome_browser_host_impl.h",
 diff --git a/libcef/browser/chrome/flare_webstore_install.cc b/libcef/browser/chrome/flare_webstore_install.cc
 new file mode 100644
-index 0000000..e8287dd
+index 0000000..729668e
 --- /dev/null
 +++ b/libcef/browser/chrome/flare_webstore_install.cc
 @@ -0,0 +1,95 @@

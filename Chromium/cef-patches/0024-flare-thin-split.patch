@@ -1,7 +1,8 @@
 diff --git a/patch/patch.cfg b/patch/patch.cfg
+index ff9f1d5..72dc330 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -969,4 +969,8 @@ patches = [
+@@ -975,4 +975,8 @@ patches = [
      # Flare's window (chrome_browser_delegate.cc, FlareHoldsWindow).
      'name': 'flare_hold_stray_window',
    },
@@ -12,6 +13,7 @@ diff --git a/patch/patch.cfg b/patch/patch.cfg
  ]
 diff --git a/patch/patches/flare_thin_split.patch b/patch/patches/flare_thin_split.patch
 new file mode 100644
+index 0000000..b238d55
 --- /dev/null
 +++ b/patch/patches/flare_thin_split.patch
 @@ -0,0 +1,55 @@

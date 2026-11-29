@@ -1,7 +1,8 @@
 diff --git a/patch/patch.cfg b/patch/patch.cfg
+index 98fe8a0..ea6dd10 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -929,4 +929,8 @@
+@@ -939,4 +939,8 @@ patches = [
      # button (libcef/browser/chrome/flare_extension_actions.cc).
      'name': 'flare_extension_popup_anchor',
    },
@@ -12,6 +13,7 @@ diff --git a/patch/patch.cfg b/patch/patch.cfg
  ]
 diff --git a/patch/patches/flare_nested_layout.patch b/patch/patches/flare_nested_layout.patch
 new file mode 100644
+index 0000000..4bdcc6f
 --- /dev/null
 +++ b/patch/patches/flare_nested_layout.patch
 @@ -0,0 +1,689 @@

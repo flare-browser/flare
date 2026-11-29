@@ -1,7 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
+index ec9ab76..e84d869 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -570,6 +570,9 @@
+@@ -599,6 +599,9 @@ source_set("libcef_static") {
      "libcef/browser/chrome/flare_split_actions.cc",
      "libcef/browser/chrome/chrome_browser_host_impl.cc",
      "libcef/browser/chrome/chrome_browser_host_impl.h",
@@ -11,10 +12,420 @@ diff --git a/BUILD.gn b/BUILD.gn
      "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc",
      "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.h",
      "libcef/browser/chrome/chrome_browser_web_contents_delegate.cc",
+diff --git a/libcef/browser/chrome/flare_nested_split_actions.cc b/libcef/browser/chrome/flare_nested_split_actions.cc
+new file mode 100644
+index 0000000..a6a360a
+--- /dev/null
++++ b/libcef/browser/chrome/flare_nested_split_actions.cc
+@@ -0,0 +1,291 @@
++// Copyright 2026 Flare. BSD-style license in LICENSE.
++// Private UI-thread API; no navigation or WebContents ownership transfer.
++#include "cef/libcef/browser/chrome/flare_nested_split_api.h"
++#include "cef/libcef/browser/chrome/flare_nested_split_wire.h"
++
++#include <algorithm>
++#include <array>
++#include <optional>
++#include <limits>
++#include "base/i18n/rtl.h"
++#include <vector>
++
++#include "base/auto_reset.h"
++#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "cef/include/internal/cef_export.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
++#include "cef/libcef/browser/thread_util.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/browser/ui/views/frame/browser_view.h"
++#include "components/tabs/public/split_tab_data.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++
++namespace {
++using Layout = split_tabs::FlareNestedLayout;
++static_assert(sizeof(FlareSplitNodeV2) == 80);
++enum Status {
++  kOk = 0, kWrongThread = 1, kUnsupported = 2, kInvalidArgument = 3,
++  kUnavailable = 4, kProfileMismatch = 5, kWindowMismatch = 6,
++  kAlreadySplit = 7, kPropertyMismatch = 8, kBusy = 9,
++  kPostconditionFailed = 10, kStaleGeneration = 11, kInvalidTree = 12,
++};
++bool in_progress = false;
++bool Enabled() {
++  return cef::FlareTabbedViews() &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch("flare-nested-split-prototype");
++}
++struct Member {
++  int32_t id = 0;
++  Layout::Key key = 0;
++  CefRefPtr<CefBrowserHostBase> host;
++  base::WeakPtr<content::WebContents> contents;
++  int32_t handle = 0;
++};
++struct Owner {
++  base::WeakPtr<BrowserWindowInterface> window;
++  raw_ptr<TabStripModel> model = nullptr;
++};
++Status Resolve(int32_t id, Member& member, Owner& owner) {
++  auto host = CefBrowserHostBase::GetBrowserForBrowserId(id);
++  if (!host || !host->IsValid()) return kUnavailable;
++  auto* contents = host->GetWebContents();
++  if (!contents || contents->IsBeingDestroyed()) return kUnavailable;
++  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
++  auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
++  if (!window || !window->IsNormalBrowser()) return kUnavailable;
++  auto* model = window->GetTabStripModel();
++  if (!model || model->closing_all() || model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
++    return kUnavailable;
++  if (owner.window) {
++    if (owner.window->GetProfile() != window->GetProfile()) return kProfileMismatch;
++    if (owner.window.get() != window) return kWindowMismatch;
++  } else {
++    owner.window = window->GetWeakPtr();
++    owner.model = model;
++  }
++  member.id = id;
++  member.host = host;
++  member.contents = contents->GetWeakPtr();
++  member.handle = tab->GetHandle().raw_value();
++  return kOk;
++}
++bool Refresh(const std::vector<Member>& members, const Owner& owner) {
++  if (!owner.window || owner.window->GetTabStripModel() != owner.model) return false;
++  Owner refreshed_owner;
++  for (const auto& original : members) {
++    Member refreshed;
++    if (!original.contents || Resolve(original.id, refreshed, refreshed_owner) != kOk ||
++        refreshed.contents.get() != original.contents.get() ||
++        refreshed.handle != original.handle || refreshed_owner.window.get() != owner.window.get())
++      return false;
++  }
++  return true;
++}
++bool Matches(TabStripModel* model, split_tabs::SplitTabId id,
++             const split_tabs::SplitTabVisualData& visuals,
++             const std::vector<Member>& members) {
++  if (!model->ContainsSplit(id)) return false;
++  const auto* data = model->GetSplitData(id);
++  if (*data->visual_data() != visuals || data->ListTabs().size() != members.size()) return false;
++  for (const auto& member : members) {
++    const auto* tab = tabs::TabInterface::MaybeGetFromContents(member.contents.get());
++    if (!tab || tab->GetSplit() != id) return false;
++  }
++  return true;
++}
++}  // namespace
++
++extern "C" CEF_EXPORT int32_t flare_split_layout_version() {
++  CEF_REQUIRE_UIT_RETURN(0);
++  return Enabled() ? 2 : 0;
++}
++
++extern "C" CEF_EXPORT int32_t flare_split_apply_layout_v2(
++    int32_t active_id, uint64_t expected_generation, const FlareSplitNodeV2* input,
++    uint32_t count, uint64_t* resulting_generation) {
++  CEF_REQUIRE_UIT_RETURN(kWrongThread);
++  if (!Enabled()) return kUnsupported;
++  if (!resulting_generation) return kInvalidArgument;
++  if (in_progress) return kBusy;
++  base::AutoReset<bool> guard(&in_progress, true);
++  std::vector<uint32_t> leaf_indices;
++  const auto layout = flare_split::Decode(input, count, leaf_indices);
++  if (!layout) return kInvalidTree;
++  Owner owner;
++  std::vector<Member> members;
++  std::vector<int32_t> handles;
++  std::optional<size_t> active;
++  for (size_t i = 0; i < leaf_indices.size(); ++i) {
++    Member member;
++    const auto& wire = input[leaf_indices[i]];
++    if (auto status = Resolve(wire.browser_id, member, owner); status != kOk) return status;
++    member.key = wire.key;
++    for (const auto& other : members) {
++      if (other.contents.get() == member.contents.get()) return kInvalidTree;
++    }
++    if (member.id == active_id) active = i;
++    handles.push_back(member.handle);
++    members.push_back(std::move(member));
++  }
++  if (!active) return kInvalidArgument;
++  auto* model = owner.model.get();
++  if (!model->flare_split_can_mutate()) return kBusy;
++  if (model->flare_split_generation() != expected_generation) return kStaleGeneration;
++  auto* active_tab = tabs::TabInterface::GetFromContents(members[*active].contents.get());
++  const auto prior_split = active_tab->GetSplit();
++  bool foreign_split = false;
++  for (const auto& member : members) {
++    auto* tab = tabs::TabInterface::GetFromContents(member.contents.get());
++    if (tab->IsPinned() != active_tab->IsPinned() || tab->GetGroup() != active_tab->GetGroup())
++      return kPropertyMismatch;
++    foreign_split |= tab->GetSplit() && tab->GetSplit() != prior_split;
++  }
++  split_tabs::SplitTabVisualData visuals;
++  if (!visuals.SetFlareLayout(*layout, handles)) return kInvalidTree;
++  std::optional<split_tabs::SplitTabId> joined;
++  const bool same_membership = prior_split &&
++      model->GetSplitData(*prior_split)->ListTabs().size() == members.size() &&
++      std::ranges::all_of(members, [prior_split](const auto& member) {
++        return tabs::TabInterface::GetFromContents(member.contents.get())->GetSplit() == prior_split;
++      });
++  if (foreign_split) {
++    if (!prior_split) return kAlreadySplit;
++    if (!model->RelocateIntoFlareNestedSplit(*prior_split, visuals,
++            members[*active].handle, expected_generation)) return kInvalidTree;
++    joined = prior_split;
++  } else if (same_membership) {
++    if (!model->UpdateFlareNestedSplit(*prior_split, visuals)) return kInvalidTree;
++    joined = prior_split;
++  } else {
++    if (prior_split) {
++      model->RemoveSplit(*prior_split);
++      if (!Refresh(members, owner)) return kPostconditionFailed;
++    }
++    std::vector<int> indices{model->GetIndexOfWebContents(members[*active].contents.get())};
++    for (size_t i = 0; i < members.size(); ++i) {
++      if (i != *active) indices.push_back(model->GetIndexOfWebContents(members[i].contents.get()));
++    }
++    joined = model->AddToFlareNestedSplit(indices, visuals);
++    if (!joined) return kPostconditionFailed;
++  }
++  if (!Refresh(members, owner) || !Matches(model, *joined, visuals, members)) return kPostconditionFailed;
++  if (!foreign_split)
++    model->ActivateTabAt(model->GetIndexOfWebContents(members[*active].contents.get()));
++  if (!Refresh(members, owner) || !Matches(model, *joined, visuals, members) ||
++      model->GetActiveWebContents() != members[*active].contents.get()) return kPostconditionFailed;
++  *resulting_generation = model->flare_split_generation();
++  return kOk;
++}
++
++extern "C" CEF_EXPORT int32_t flare_split_inspect_layout_v2(
++    int32_t id, FlareSplitNodeV2* output, uint32_t capacity, uint32_t* node_count,
++    int32_t* active_id, uint64_t* generation) {
++  CEF_REQUIRE_UIT_RETURN(kWrongThread);
++  if (!Enabled()) return kUnsupported;
++  if (!output || capacity < Layout::kMaxNodes || !node_count || !active_id || !generation)
++    return kInvalidArgument;
++  Owner owner;
++  Member member;
++  if (auto status = Resolve(id, member, owner); status != kOk) return status;
++  auto* tab = tabs::TabInterface::GetFromContents(member.contents.get());
++  uint32_t count = 0;
++  std::array<FlareSplitNodeV2, Layout::kMaxNodes> wire{};
++  auto active = CefBrowserHostBase::GetBrowserForContents(owner.model->GetActiveWebContents());
++  if (!active) return kUnavailable;
++  const auto resolved_active_id = active->GetIdentifier();
++  if (tab->GetSplit()) {
++    auto* data = owner.model->GetSplitData(*tab->GetSplit());
++    const auto* visuals = data->visual_data();
++    if (!visuals->flare_layout()) {
++      const auto members = data->ListTabs();
++      if (members.size() != 2) return kUnavailable;
++      const bool vertical = visuals->split_layout() == split_tabs::SplitTabLayout::kStacked;
++      const bool reverse = !vertical && base::i18n::IsRTL();
++      auto& branch = wire[0];
++      branch.size = sizeof(branch); branch.version = 2;
++      branch.key = std::numeric_limits<uint64_t>::max();
++      branch.axis = vertical ? 1 : 0; branch.child_count = 2;
++      branch.children[0] = 1; branch.children[1] = 2;
++      branch.weights[0] = reverse ? 1.0 - visuals->split_ratio() : visuals->split_ratio();
++      branch.weights[1] = 1.0 - branch.weights[0];
++      for (size_t i = 0; i < 2; ++i) {
++        auto* pane = members[reverse ? 1 - i : i];
++        auto host = CefBrowserHostBase::GetBrowserForContents(pane->GetContents());
++        if (!host || !host->IsValid() || pane->GetHandle().raw_value() <= 0) return kUnavailable;
++        auto& leaf = wire[i + 1];
++        leaf.size = sizeof(leaf); leaf.version = 2;
++        leaf.key = pane->GetHandle().raw_value(); leaf.browser_id = host->GetIdentifier();
++      }
++      count = 3;
++    } else {
++    const auto& layout = *visuals->flare_layout();
++    const auto members = data->ListTabs();
++    for (const auto& node : layout.nodes()) {
++      auto& out = wire[count++];
++      out.size = sizeof(out); out.version = 2; out.key = node.key;
++      out.axis = node.axis == Layout::Axis::kVertical ? 1 : 0;
++      out.child_count = node.child_count;
++      for (size_t j = 0; j < node.child_count; ++j) {
++        out.children[j] = node.children[j]; out.weights[j] = node.weights[j];
++      }
++      if (!node.child_count) {
++        const size_t index = std::ranges::find(layout.leaves(), node.key) - layout.leaves().begin();
++        const int32_t handle = visuals->flare_leaf_handles()[index];
++        const auto found = std::ranges::find_if(members, [handle](auto* t) {
++          return t->GetHandle().raw_value() == handle;
++        });
++        if (found == members.end()) return kUnavailable;
++        auto host = CefBrowserHostBase::GetBrowserForContents((*found)->GetContents());
++        if (!host || !host->IsValid()) return kUnavailable;
++        out.browser_id = host->GetIdentifier();
++      }
++    }
++  }
++  }
++  std::copy_n(wire.begin(), count, output);
++  *node_count = count; *active_id = resolved_active_id;
++  *generation = owner.model->flare_split_generation();
++  return kOk;
++}
++
++extern "C" CEF_EXPORT int32_t flare_split_clear_layout_v2(
++    int32_t id, uint64_t expected_generation, uint64_t* resulting_generation) {
++  CEF_REQUIRE_UIT_RETURN(kWrongThread);
++  if (!Enabled()) return kUnsupported;
++  if (!resulting_generation) return kInvalidArgument;
++  if (in_progress) return kBusy;
++  base::AutoReset<bool> guard(&in_progress, true);
++  Owner owner;
++  Member member;
++  if (auto status = Resolve(id, member, owner); status != kOk) return status;
++  if (!owner.model->flare_split_can_mutate()) return kBusy;
++  if (owner.model->flare_split_generation() != expected_generation) return kStaleGeneration;
++  const auto split = tabs::TabInterface::GetFromContents(member.contents.get())->GetSplit();
++  if (split) {
++    owner.model->RemoveSplit(*split);
++    if (!Refresh({member}, owner) ||
++        tabs::TabInterface::GetFromContents(member.contents.get())->IsSplit())
++      return kPostconditionFailed;
++  }
++  *resulting_generation = owner.model->flare_split_generation();
++  return kOk;
++}
++
++extern "C" CEF_EXPORT int32_t flare_split_observe_resize_v2(
++    int32_t browser_id, uint64_t owner, FlareSplitResizeCallbackV2Fn callback) {
++  if (!CEF_CURRENTLY_ON_UIT()) return kWrongThread;
++  if (!Enabled()) return kUnsupported;
++  if (!owner) return kInvalidArgument;
++  Member member;
++  Owner window;
++  if (auto status = Resolve(browser_id, member, window); status != kOk) return status;
++  auto* view = BrowserView::GetBrowserViewForBrowser(window.window.get());
++  if (!view) return kUnavailable;
++  base::RepeatingClosure notify;
++  if (callback) notify = base::BindRepeating(callback, owner);
++  return view->SetFlareNestedResizeObserver(owner, std::move(notify)) ? kOk : kBusy;
++}
+diff --git a/libcef/browser/chrome/flare_nested_split_api.h b/libcef/browser/chrome/flare_nested_split_api.h
+new file mode 100644
+index 0000000..f0fefdb
+--- /dev/null
++++ b/libcef/browser/chrome/flare_nested_split_api.h
+@@ -0,0 +1,50 @@
++#ifndef FLARE_NESTED_SPLIT_ABI_H_
++#define FLARE_NESTED_SPLIT_ABI_H_
++
++#include <stdint.h>
++
++// Private optional CEF ABI. UI thread only, outside tab-model notifications.
++// Node zero is the root. A leaf has child_count=0 and browser_id>0. A branch
++// has browser_id=0, axis 0 (physical horizontal) or 1 (physical vertical),
++// 2..4 children and finite positive weights. Keys are nonzero, unique runtime
++// projections of saved UUIDs, never persisted CEF IDs or Chromium handles.
++// Unused slots and reserved fields must be zero. sizeof is 80 on arm64/x86_64.
++typedef struct FlareSplitNodeV2 {
++  uint32_t size;
++  uint32_t version;
++  uint64_t key;
++  int32_t browser_id;
++  uint32_t axis;
++  uint32_t child_count;
++  uint32_t reserved;
++  uint32_t children[4];
++  double weights[4];
++} FlareSplitNodeV2;
++
++// Result codes 0..10 preserve v1. 11=stale generation, 12=invalid tree.
++// A postcondition failure (10) means native state may have changed: inspect
++// before issuing another action or saving the candidate document.
++// Version zero means unavailable. Version 2 requires the prototype switch.
++typedef int32_t (*FlareSplitLayoutVersionFn)(void);
++typedef int32_t (*FlareSplitApplyLayoutV2Fn)(
++    int32_t active_browser_id, uint64_t expected_generation,
++    const FlareSplitNodeV2* nodes, uint32_t node_count,
++    uint64_t* resulting_generation);
++
++// Inspection of an ordinary page returns node_count=0. A stock two-pane split
++// is projected with native handle keys and UINT64_MAX as its transient root key.
++// Supply capacity>=7. Output is committed only on success.
++typedef int32_t (*FlareSplitInspectLayoutV2Fn)(
++    int32_t browser_id, FlareSplitNodeV2* nodes, uint32_t capacity,
++    uint32_t* node_count, int32_t* active_browser_id, uint64_t* generation);
++typedef int32_t (*FlareSplitClearLayoutV2Fn)(
++    int32_t browser_id, uint64_t expected_generation,
++    uint64_t* resulting_generation);
++
++// UI-thread, window-owned notification after a committed divider edit. Null
++// callback clears only the matching nonzero owner. Callback memory is not borrowed.
++typedef void (*FlareSplitResizeCallbackV2Fn)(uint64_t owner);
++typedef int32_t (*FlareSplitObserveResizeV2Fn)(
++    int32_t browser_id, uint64_t owner, FlareSplitResizeCallbackV2Fn callback);
++
++#endif
+diff --git a/libcef/browser/chrome/flare_nested_split_wire.h b/libcef/browser/chrome/flare_nested_split_wire.h
+new file mode 100644
+index 0000000..44ec87d
+--- /dev/null
++++ b/libcef/browser/chrome/flare_nested_split_wire.h
+@@ -0,0 +1,50 @@
++// Copyright 2026 Flare. BSD-style license in LICENSE.
++#ifndef CEF_LIBCEF_BROWSER_CHROME_FLARE_NESTED_SPLIT_WIRE_H_
++#define CEF_LIBCEF_BROWSER_CHROME_FLARE_NESTED_SPLIT_WIRE_H_
++#include "cef/libcef/browser/chrome/flare_nested_split_api.h"
++#include "components/split_tabs/flare_nested_layout.h"
++#include <vector>
++namespace flare_split {
++using Layout = split_tabs::FlareNestedLayout;
++inline std::optional<Layout> Decode(const FlareSplitNodeV2* input, uint32_t count,
++                            std::vector<uint32_t>& leaf_indices) {
++  if (!input || count < 3 || count > Layout::kMaxNodes) return std::nullopt;
++  std::array<Layout::Node, Layout::kMaxNodes> nodes{};
++  for (uint32_t i = 0; i < count; ++i) {
++    const auto& wire = input[i];
++    if (wire.size != sizeof(FlareSplitNodeV2) || wire.version != 2 || wire.reserved ||
++        wire.child_count > Layout::kMaxLeaves || wire.axis > 1 ||
++        (wire.child_count ? wire.browser_id != 0 : wire.browser_id <= 0))
++      return std::nullopt;
++    auto& node = nodes[i];
++    node.key = wire.key;
++    node.axis = wire.axis ? Layout::Axis::kVertical : Layout::Axis::kHorizontal;
++    node.child_count = wire.child_count;
++    for (size_t j = 0; j < Layout::kMaxLeaves; ++j) {
++      if (j >= wire.child_count && (wire.children[j] || wire.weights[j] != 0))
++        return std::nullopt;
++      node.children[j] = wire.children[j];
++      node.weights[j] = wire.weights[j];
++    }
++  }
++  std::array<bool, Layout::kMaxNodes> visited{};
++  std::vector<Layout::Key> keys;
++  auto visit = [&](auto&& self, size_t index, size_t depth) -> bool {
++    if (index >= count || depth >= Layout::kMaxLeaves || visited[index]) return false;
++    visited[index] = true;
++    const auto& node = nodes[index];
++    if (!node.child_count) {
++      if (keys.size() == Layout::kMaxLeaves) return false;
++      keys.push_back(node.key);
++      leaf_indices.push_back(index);
++    }
++    for (size_t i = 0; i < node.child_count; ++i) {
++      if (!self(self, node.children[i], depth + 1)) return false;
++    }
++    return true;
++  };
++  if (!visit(visit, 0, 0)) return std::nullopt;
++  return Layout::Create(std::span(nodes).first(count), keys);
++}
++}  // namespace flare_split
++#endif
 diff --git a/patch/patch.cfg b/patch/patch.cfg
+index ea6dd10..38c5305 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -933,4 +933,8 @@
+@@ -943,4 +943,8 @@ patches = [
      # Flare: dormant validated nested layout and MultiContentsView renderer seam.
      'name': 'flare_nested_layout',
    },
@@ -25,6 +436,7 @@ diff --git a/patch/patch.cfg b/patch/patch.cfg
  ]
 diff --git a/patch/patches/flare_nested_live.patch b/patch/patches/flare_nested_live.patch
 new file mode 100644
+index 0000000..eb31fbb
 --- /dev/null
 +++ b/patch/patches/flare_nested_live.patch
 @@ -0,0 +1,1742 @@
@@ -1770,409 +2182,3 @@ new file mode 100644
 +   void ReverseSplit(split_tabs::SplitTabId split_id);
 +   void Unsplit(split_tabs::SplitTabId split_id);
 +   std::set<split_tabs::SplitTabId> ListSplits() const;
-diff --git a/libcef/browser/chrome/flare_nested_split_actions.cc b/libcef/browser/chrome/flare_nested_split_actions.cc
-new file mode 100644
---- /dev/null
-+++ b/libcef/browser/chrome/flare_nested_split_actions.cc
-@@ -0,0 +1,291 @@
-+// Copyright 2026 Flare. BSD-style license in LICENSE.
-+// Private UI-thread API; no navigation or WebContents ownership transfer.
-+#include "cef/libcef/browser/chrome/flare_nested_split_api.h"
-+#include "cef/libcef/browser/chrome/flare_nested_split_wire.h"
-+
-+#include <algorithm>
-+#include <array>
-+#include <optional>
-+#include <limits>
-+#include "base/i18n/rtl.h"
-+#include <vector>
-+
-+#include "base/auto_reset.h"
-+#include "base/command_line.h"
-+#include "base/functional/bind.h"
-+#include "cef/include/internal/cef_export.h"
-+#include "cef/libcef/browser/browser_host_base.h"
-+#include "cef/libcef/browser/chrome/flare_tabbed_views.h"
-+#include "cef/libcef/browser/thread_util.h"
-+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-+#include "chrome/browser/ui/tabs/tab_strip_model.h"
-+#include "chrome/browser/ui/views/frame/browser_view.h"
-+#include "components/tabs/public/split_tab_data.h"
-+#include "components/tabs/public/tab_interface.h"
-+#include "content/public/browser/web_contents.h"
-+
-+namespace {
-+using Layout = split_tabs::FlareNestedLayout;
-+static_assert(sizeof(FlareSplitNodeV2) == 80);
-+enum Status {
-+  kOk = 0, kWrongThread = 1, kUnsupported = 2, kInvalidArgument = 3,
-+  kUnavailable = 4, kProfileMismatch = 5, kWindowMismatch = 6,
-+  kAlreadySplit = 7, kPropertyMismatch = 8, kBusy = 9,
-+  kPostconditionFailed = 10, kStaleGeneration = 11, kInvalidTree = 12,
-+};
-+bool in_progress = false;
-+bool Enabled() {
-+  return cef::FlareTabbedViews() &&
-+      base::CommandLine::ForCurrentProcess()->HasSwitch("flare-nested-split-prototype");
-+}
-+struct Member {
-+  int32_t id = 0;
-+  Layout::Key key = 0;
-+  CefRefPtr<CefBrowserHostBase> host;
-+  base::WeakPtr<content::WebContents> contents;
-+  int32_t handle = 0;
-+};
-+struct Owner {
-+  base::WeakPtr<BrowserWindowInterface> window;
-+  raw_ptr<TabStripModel> model = nullptr;
-+};
-+Status Resolve(int32_t id, Member& member, Owner& owner) {
-+  auto host = CefBrowserHostBase::GetBrowserForBrowserId(id);
-+  if (!host || !host->IsValid()) return kUnavailable;
-+  auto* contents = host->GetWebContents();
-+  if (!contents || contents->IsBeingDestroyed()) return kUnavailable;
-+  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
-+  auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
-+  if (!window || !window->IsNormalBrowser()) return kUnavailable;
-+  auto* model = window->GetTabStripModel();
-+  if (!model || model->closing_all() || model->GetIndexOfTab(tab) == TabStripModel::kNoTab)
-+    return kUnavailable;
-+  if (owner.window) {
-+    if (owner.window->GetProfile() != window->GetProfile()) return kProfileMismatch;
-+    if (owner.window.get() != window) return kWindowMismatch;
-+  } else {
-+    owner.window = window->GetWeakPtr();
-+    owner.model = model;
-+  }
-+  member.id = id;
-+  member.host = host;
-+  member.contents = contents->GetWeakPtr();
-+  member.handle = tab->GetHandle().raw_value();
-+  return kOk;
-+}
-+bool Refresh(const std::vector<Member>& members, const Owner& owner) {
-+  if (!owner.window || owner.window->GetTabStripModel() != owner.model) return false;
-+  Owner refreshed_owner;
-+  for (const auto& original : members) {
-+    Member refreshed;
-+    if (!original.contents || Resolve(original.id, refreshed, refreshed_owner) != kOk ||
-+        refreshed.contents.get() != original.contents.get() ||
-+        refreshed.handle != original.handle || refreshed_owner.window.get() != owner.window.get())
-+      return false;
-+  }
-+  return true;
-+}
-+bool Matches(TabStripModel* model, split_tabs::SplitTabId id,
-+             const split_tabs::SplitTabVisualData& visuals,
-+             const std::vector<Member>& members) {
-+  if (!model->ContainsSplit(id)) return false;
-+  const auto* data = model->GetSplitData(id);
-+  if (*data->visual_data() != visuals || data->ListTabs().size() != members.size()) return false;
-+  for (const auto& member : members) {
-+    const auto* tab = tabs::TabInterface::MaybeGetFromContents(member.contents.get());
-+    if (!tab || tab->GetSplit() != id) return false;
-+  }
-+  return true;
-+}
-+}  // namespace
-+
-+extern "C" CEF_EXPORT int32_t flare_split_layout_version() {
-+  CEF_REQUIRE_UIT_RETURN(0);
-+  return Enabled() ? 2 : 0;
-+}
-+
-+extern "C" CEF_EXPORT int32_t flare_split_apply_layout_v2(
-+    int32_t active_id, uint64_t expected_generation, const FlareSplitNodeV2* input,
-+    uint32_t count, uint64_t* resulting_generation) {
-+  CEF_REQUIRE_UIT_RETURN(kWrongThread);
-+  if (!Enabled()) return kUnsupported;
-+  if (!resulting_generation) return kInvalidArgument;
-+  if (in_progress) return kBusy;
-+  base::AutoReset<bool> guard(&in_progress, true);
-+  std::vector<uint32_t> leaf_indices;
-+  const auto layout = flare_split::Decode(input, count, leaf_indices);
-+  if (!layout) return kInvalidTree;
-+  Owner owner;
-+  std::vector<Member> members;
-+  std::vector<int32_t> handles;
-+  std::optional<size_t> active;
-+  for (size_t i = 0; i < leaf_indices.size(); ++i) {
-+    Member member;
-+    const auto& wire = input[leaf_indices[i]];
-+    if (auto status = Resolve(wire.browser_id, member, owner); status != kOk) return status;
-+    member.key = wire.key;
-+    for (const auto& other : members) {
-+      if (other.contents.get() == member.contents.get()) return kInvalidTree;
-+    }
-+    if (member.id == active_id) active = i;
-+    handles.push_back(member.handle);
-+    members.push_back(std::move(member));
-+  }
-+  if (!active) return kInvalidArgument;
-+  auto* model = owner.model.get();
-+  if (!model->flare_split_can_mutate()) return kBusy;
-+  if (model->flare_split_generation() != expected_generation) return kStaleGeneration;
-+  auto* active_tab = tabs::TabInterface::GetFromContents(members[*active].contents.get());
-+  const auto prior_split = active_tab->GetSplit();
-+  bool foreign_split = false;
-+  for (const auto& member : members) {
-+    auto* tab = tabs::TabInterface::GetFromContents(member.contents.get());
-+    if (tab->IsPinned() != active_tab->IsPinned() || tab->GetGroup() != active_tab->GetGroup())
-+      return kPropertyMismatch;
-+    foreign_split |= tab->GetSplit() && tab->GetSplit() != prior_split;
-+  }
-+  split_tabs::SplitTabVisualData visuals;
-+  if (!visuals.SetFlareLayout(*layout, handles)) return kInvalidTree;
-+  std::optional<split_tabs::SplitTabId> joined;
-+  const bool same_membership = prior_split &&
-+      model->GetSplitData(*prior_split)->ListTabs().size() == members.size() &&
-+      std::ranges::all_of(members, [prior_split](const auto& member) {
-+        return tabs::TabInterface::GetFromContents(member.contents.get())->GetSplit() == prior_split;
-+      });
-+  if (foreign_split) {
-+    if (!prior_split) return kAlreadySplit;
-+    if (!model->RelocateIntoFlareNestedSplit(*prior_split, visuals,
-+            members[*active].handle, expected_generation)) return kInvalidTree;
-+    joined = prior_split;
-+  } else if (same_membership) {
-+    if (!model->UpdateFlareNestedSplit(*prior_split, visuals)) return kInvalidTree;
-+    joined = prior_split;
-+  } else {
-+    if (prior_split) {
-+      model->RemoveSplit(*prior_split);
-+      if (!Refresh(members, owner)) return kPostconditionFailed;
-+    }
-+    std::vector<int> indices{model->GetIndexOfWebContents(members[*active].contents.get())};
-+    for (size_t i = 0; i < members.size(); ++i) {
-+      if (i != *active) indices.push_back(model->GetIndexOfWebContents(members[i].contents.get()));
-+    }
-+    joined = model->AddToFlareNestedSplit(indices, visuals);
-+    if (!joined) return kPostconditionFailed;
-+  }
-+  if (!Refresh(members, owner) || !Matches(model, *joined, visuals, members)) return kPostconditionFailed;
-+  if (!foreign_split)
-+    model->ActivateTabAt(model->GetIndexOfWebContents(members[*active].contents.get()));
-+  if (!Refresh(members, owner) || !Matches(model, *joined, visuals, members) ||
-+      model->GetActiveWebContents() != members[*active].contents.get()) return kPostconditionFailed;
-+  *resulting_generation = model->flare_split_generation();
-+  return kOk;
-+}
-+
-+extern "C" CEF_EXPORT int32_t flare_split_inspect_layout_v2(
-+    int32_t id, FlareSplitNodeV2* output, uint32_t capacity, uint32_t* node_count,
-+    int32_t* active_id, uint64_t* generation) {
-+  CEF_REQUIRE_UIT_RETURN(kWrongThread);
-+  if (!Enabled()) return kUnsupported;
-+  if (!output || capacity < Layout::kMaxNodes || !node_count || !active_id || !generation)
-+    return kInvalidArgument;
-+  Owner owner;
-+  Member member;
-+  if (auto status = Resolve(id, member, owner); status != kOk) return status;
-+  auto* tab = tabs::TabInterface::GetFromContents(member.contents.get());
-+  uint32_t count = 0;
-+  std::array<FlareSplitNodeV2, Layout::kMaxNodes> wire{};
-+  auto active = CefBrowserHostBase::GetBrowserForContents(owner.model->GetActiveWebContents());
-+  if (!active) return kUnavailable;
-+  const auto resolved_active_id = active->GetIdentifier();
-+  if (tab->GetSplit()) {
-+    auto* data = owner.model->GetSplitData(*tab->GetSplit());
-+    const auto* visuals = data->visual_data();
-+    if (!visuals->flare_layout()) {
-+      const auto members = data->ListTabs();
-+      if (members.size() != 2) return kUnavailable;
-+      const bool vertical = visuals->split_layout() == split_tabs::SplitTabLayout::kStacked;
-+      const bool reverse = !vertical && base::i18n::IsRTL();
-+      auto& branch = wire[0];
-+      branch.size = sizeof(branch); branch.version = 2;
-+      branch.key = std::numeric_limits<uint64_t>::max();
-+      branch.axis = vertical ? 1 : 0; branch.child_count = 2;
-+      branch.children[0] = 1; branch.children[1] = 2;
-+      branch.weights[0] = reverse ? 1.0 - visuals->split_ratio() : visuals->split_ratio();
-+      branch.weights[1] = 1.0 - branch.weights[0];
-+      for (size_t i = 0; i < 2; ++i) {
-+        auto* pane = members[reverse ? 1 - i : i];
-+        auto host = CefBrowserHostBase::GetBrowserForContents(pane->GetContents());
-+        if (!host || !host->IsValid() || pane->GetHandle().raw_value() <= 0) return kUnavailable;
-+        auto& leaf = wire[i + 1];
-+        leaf.size = sizeof(leaf); leaf.version = 2;
-+        leaf.key = pane->GetHandle().raw_value(); leaf.browser_id = host->GetIdentifier();
-+      }
-+      count = 3;
-+    } else {
-+    const auto& layout = *visuals->flare_layout();
-+    const auto members = data->ListTabs();
-+    for (const auto& node : layout.nodes()) {
-+      auto& out = wire[count++];
-+      out.size = sizeof(out); out.version = 2; out.key = node.key;
-+      out.axis = node.axis == Layout::Axis::kVertical ? 1 : 0;
-+      out.child_count = node.child_count;
-+      for (size_t j = 0; j < node.child_count; ++j) {
-+        out.children[j] = node.children[j]; out.weights[j] = node.weights[j];
-+      }
-+      if (!node.child_count) {
-+        const size_t index = std::ranges::find(layout.leaves(), node.key) - layout.leaves().begin();
-+        const int32_t handle = visuals->flare_leaf_handles()[index];
-+        const auto found = std::ranges::find_if(members, [handle](auto* t) {
-+          return t->GetHandle().raw_value() == handle;
-+        });
-+        if (found == members.end()) return kUnavailable;
-+        auto host = CefBrowserHostBase::GetBrowserForContents((*found)->GetContents());
-+        if (!host || !host->IsValid()) return kUnavailable;
-+        out.browser_id = host->GetIdentifier();
-+      }
-+    }
-+  }
-+  }
-+  std::copy_n(wire.begin(), count, output);
-+  *node_count = count; *active_id = resolved_active_id;
-+  *generation = owner.model->flare_split_generation();
-+  return kOk;
-+}
-+
-+extern "C" CEF_EXPORT int32_t flare_split_clear_layout_v2(
-+    int32_t id, uint64_t expected_generation, uint64_t* resulting_generation) {
-+  CEF_REQUIRE_UIT_RETURN(kWrongThread);
-+  if (!Enabled()) return kUnsupported;
-+  if (!resulting_generation) return kInvalidArgument;
-+  if (in_progress) return kBusy;
-+  base::AutoReset<bool> guard(&in_progress, true);
-+  Owner owner;
-+  Member member;
-+  if (auto status = Resolve(id, member, owner); status != kOk) return status;
-+  if (!owner.model->flare_split_can_mutate()) return kBusy;
-+  if (owner.model->flare_split_generation() != expected_generation) return kStaleGeneration;
-+  const auto split = tabs::TabInterface::GetFromContents(member.contents.get())->GetSplit();
-+  if (split) {
-+    owner.model->RemoveSplit(*split);
-+    if (!Refresh({member}, owner) ||
-+        tabs::TabInterface::GetFromContents(member.contents.get())->IsSplit())
-+      return kPostconditionFailed;
-+  }
-+  *resulting_generation = owner.model->flare_split_generation();
-+  return kOk;
-+}
-+
-+extern "C" CEF_EXPORT int32_t flare_split_observe_resize_v2(
-+    int32_t browser_id, uint64_t owner, FlareSplitResizeCallbackV2Fn callback) {
-+  if (!CEF_CURRENTLY_ON_UIT()) return kWrongThread;
-+  if (!Enabled()) return kUnsupported;
-+  if (!owner) return kInvalidArgument;
-+  Member member;
-+  Owner window;
-+  if (auto status = Resolve(browser_id, member, window); status != kOk) return status;
-+  auto* view = BrowserView::GetBrowserViewForBrowser(window.window.get());
-+  if (!view) return kUnavailable;
-+  base::RepeatingClosure notify;
-+  if (callback) notify = base::BindRepeating(callback, owner);
-+  return view->SetFlareNestedResizeObserver(owner, std::move(notify)) ? kOk : kBusy;
-+}
-diff --git a/libcef/browser/chrome/flare_nested_split_api.h b/libcef/browser/chrome/flare_nested_split_api.h
-new file mode 100644
---- /dev/null
-+++ b/libcef/browser/chrome/flare_nested_split_api.h
-@@ -0,0 +1,50 @@
-+#ifndef FLARE_NESTED_SPLIT_ABI_H_
-+#define FLARE_NESTED_SPLIT_ABI_H_
-+
-+#include <stdint.h>
-+
-+// Private optional CEF ABI. UI thread only, outside tab-model notifications.
-+// Node zero is the root. A leaf has child_count=0 and browser_id>0. A branch
-+// has browser_id=0, axis 0 (physical horizontal) or 1 (physical vertical),
-+// 2..4 children and finite positive weights. Keys are nonzero, unique runtime
-+// projections of saved UUIDs, never persisted CEF IDs or Chromium handles.
-+// Unused slots and reserved fields must be zero. sizeof is 80 on arm64/x86_64.
-+typedef struct FlareSplitNodeV2 {
-+  uint32_t size;
-+  uint32_t version;
-+  uint64_t key;
-+  int32_t browser_id;
-+  uint32_t axis;
-+  uint32_t child_count;
-+  uint32_t reserved;
-+  uint32_t children[4];
-+  double weights[4];
-+} FlareSplitNodeV2;
-+
-+// Result codes 0..10 preserve v1. 11=stale generation, 12=invalid tree.
-+// A postcondition failure (10) means native state may have changed: inspect
-+// before issuing another action or saving the candidate document.
-+// Version zero means unavailable. Version 2 requires the prototype switch.
-+typedef int32_t (*FlareSplitLayoutVersionFn)(void);
-+typedef int32_t (*FlareSplitApplyLayoutV2Fn)(
-+    int32_t active_browser_id, uint64_t expected_generation,
-+    const FlareSplitNodeV2* nodes, uint32_t node_count,
-+    uint64_t* resulting_generation);
-+
-+// Inspection of an ordinary page returns node_count=0. A stock two-pane split
-+// is projected with native handle keys and UINT64_MAX as its transient root key.
-+// Supply capacity>=7. Output is committed only on success.
-+typedef int32_t (*FlareSplitInspectLayoutV2Fn)(
-+    int32_t browser_id, FlareSplitNodeV2* nodes, uint32_t capacity,
-+    uint32_t* node_count, int32_t* active_browser_id, uint64_t* generation);
-+typedef int32_t (*FlareSplitClearLayoutV2Fn)(
-+    int32_t browser_id, uint64_t expected_generation,
-+    uint64_t* resulting_generation);
-+
-+// UI-thread, window-owned notification after a committed divider edit. Null
-+// callback clears only the matching nonzero owner. Callback memory is not borrowed.
-+typedef void (*FlareSplitResizeCallbackV2Fn)(uint64_t owner);
-+typedef int32_t (*FlareSplitObserveResizeV2Fn)(
-+    int32_t browser_id, uint64_t owner, FlareSplitResizeCallbackV2Fn callback);
-+
-+#endif
-diff --git a/libcef/browser/chrome/flare_nested_split_wire.h b/libcef/browser/chrome/flare_nested_split_wire.h
-new file mode 100644
---- /dev/null
-+++ b/libcef/browser/chrome/flare_nested_split_wire.h
-@@ -0,0 +1,50 @@
-+// Copyright 2026 Flare. BSD-style license in LICENSE.
-+#ifndef CEF_LIBCEF_BROWSER_CHROME_FLARE_NESTED_SPLIT_WIRE_H_
-+#define CEF_LIBCEF_BROWSER_CHROME_FLARE_NESTED_SPLIT_WIRE_H_
-+#include "cef/libcef/browser/chrome/flare_nested_split_api.h"
-+#include "components/split_tabs/flare_nested_layout.h"
-+#include <vector>
-+namespace flare_split {
-+using Layout = split_tabs::FlareNestedLayout;
-+inline std::optional<Layout> Decode(const FlareSplitNodeV2* input, uint32_t count,
-+                            std::vector<uint32_t>& leaf_indices) {
-+  if (!input || count < 3 || count > Layout::kMaxNodes) return std::nullopt;
-+  std::array<Layout::Node, Layout::kMaxNodes> nodes{};
-+  for (uint32_t i = 0; i < count; ++i) {
-+    const auto& wire = input[i];
-+    if (wire.size != sizeof(FlareSplitNodeV2) || wire.version != 2 || wire.reserved ||
-+        wire.child_count > Layout::kMaxLeaves || wire.axis > 1 ||
-+        (wire.child_count ? wire.browser_id != 0 : wire.browser_id <= 0))
-+      return std::nullopt;
-+    auto& node = nodes[i];
-+    node.key = wire.key;
-+    node.axis = wire.axis ? Layout::Axis::kVertical : Layout::Axis::kHorizontal;
-+    node.child_count = wire.child_count;
-+    for (size_t j = 0; j < Layout::kMaxLeaves; ++j) {
-+      if (j >= wire.child_count && (wire.children[j] || wire.weights[j] != 0))
-+        return std::nullopt;
-+      node.children[j] = wire.children[j];
-+      node.weights[j] = wire.weights[j];
-+    }
-+  }
-+  std::array<bool, Layout::kMaxNodes> visited{};
-+  std::vector<Layout::Key> keys;
-+  auto visit = [&](auto&& self, size_t index, size_t depth) -> bool {
-+    if (index >= count || depth >= Layout::kMaxLeaves || visited[index]) return false;
-+    visited[index] = true;
-+    const auto& node = nodes[index];
-+    if (!node.child_count) {
-+      if (keys.size() == Layout::kMaxLeaves) return false;
-+      keys.push_back(node.key);
-+      leaf_indices.push_back(index);
-+    }
-+    for (size_t i = 0; i < node.child_count; ++i) {
-+      if (!self(self, node.children[i], depth + 1)) return false;
-+    }
-+    return true;
-+  };
-+  if (!visit(visit, 0, 0)) return std::nullopt;
-+  return Layout::Create(std::span(nodes).first(count), keys);
-+}
-+}  // namespace flare_split
-+#endif

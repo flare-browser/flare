@@ -1,7 +1,8 @@
 diff --git a/libcef/browser/chrome/chrome_browser_host_impl.cc b/libcef/browser/chrome/chrome_browser_host_impl.cc
+index 4caa16f..289b512 100644
 --- a/libcef/browser/chrome/chrome_browser_host_impl.cc
 +++ b/libcef/browser/chrome/chrome_browser_host_impl.cc
-@@ -161,15 +161,18 @@
+@@ -161,16 +161,19 @@ void ChromeBrowserHostImpl::OnSetFocus(cef_focus_source_t source) {
      return;
    }
  
@@ -17,10 +18,11 @@ diff --git a/libcef/browser/chrome/chrome_browser_host_impl.cc b/libcef/browser/
      if (tab_index != TabStripModel::kNoTab) {
        chrome::SelectNumberedTab(browser_, tab_index);
      }
-+  }
+   }
 +
 +  if (platform_delegate_) {
 +    platform_delegate_->SetFocus(true);
-   }
++  }
  }
  
+ void ChromeBrowserHostImpl::CloseBrowser(bool force_close) {

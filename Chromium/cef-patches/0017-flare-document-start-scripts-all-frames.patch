@@ -1,8 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index 6ae3a61..8b7c19e 100644
+index 4816608..617f234 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -571,6 +571,7 @@ source_set("libcef_static") {
+@@ -601,6 +601,7 @@ source_set("libcef_static") {
      "libcef/browser/chrome/flare_extension_popup.cc",
      "libcef/browser/chrome/flare_minimum_font.cc",
      "libcef/browser/chrome/flare_minimum_font.h",
@@ -12,7 +12,7 @@ index 6ae3a61..8b7c19e 100644
      "libcef/browser/chrome/chrome_browser_host_impl.cc",
 diff --git a/libcef/browser/chrome/flare_frame_scripts.cc b/libcef/browser/chrome/flare_frame_scripts.cc
 new file mode 100644
-index 0000000..6761412
+index 0000000..1eba811
 --- /dev/null
 +++ b/libcef/browser/chrome/flare_frame_scripts.cc
 @@ -0,0 +1,176 @@

@@ -1,8 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index 2a35769..f594f93 100644
+index ed6c846..5ab170f 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -568,6 +568,7 @@ source_set("libcef_static") {
+@@ -598,6 +598,7 @@ source_set("libcef_static") {
      "libcef/browser/chrome/flare_extension_actions.cc",
      "libcef/browser/chrome/flare_extension_commands.cc",
      "libcef/browser/chrome/flare_http_cache.cc",
@@ -12,7 +12,7 @@ index 2a35769..f594f93 100644
      "libcef/browser/chrome/chrome_browser_host_impl.cc",
 diff --git a/libcef/browser/chrome/flare_extension_popup.cc b/libcef/browser/chrome/flare_extension_popup.cc
 new file mode 100644
-index 0000000..f658909
+index 0000000..57abe23
 --- /dev/null
 +++ b/libcef/browser/chrome/flare_extension_popup.cc
 @@ -0,0 +1,80 @@
@@ -97,10 +97,10 @@ index 0000000..f658909
 +  return true;
 +}
 diff --git a/patch/patch.cfg b/patch/patch.cfg
-index d3eca77..9d33f27 100644
+index 75dd79f..9bb749e 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -949,4 +949,9 @@ patches = [
+@@ -955,4 +955,9 @@ patches = [
      # Flare: no split-pane outline cut-out while the mini toolbar is hidden.
      'name': 'flare_split_no_notch',
    },
@@ -112,7 +112,7 @@ index d3eca77..9d33f27 100644
  ]
 diff --git a/patch/patches/flare_extension_open_popup.patch b/patch/patches/flare_extension_open_popup.patch
 new file mode 100644
-index 0000000..ceb87c5
+index 0000000..c023ea2
 --- /dev/null
 +++ b/patch/patches/flare_extension_open_popup.patch
 @@ -0,0 +1,29 @@
