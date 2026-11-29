@@ -78,6 +78,10 @@ final class ChromiumFavicons {
         }
     }
 
+    /// Returns once every icon write queued so far is on disk (the queue is serial, so an empty block runs after them).
+    /// Until then the directory can hold a write's temporary `*.png.sb-*` file, or nothing yet for that icon.
+    func waitForDiskWrites() { Self.diskQueue.sync {} }
+
     /// The page is gone: its pending load is dropped.
     func closed(browser: Int) {
         ledger.closed(browser: browser)
