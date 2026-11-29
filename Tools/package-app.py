@@ -30,6 +30,20 @@ if info(source).get('CFBundleIdentifier') != identity:
 if destination.is_symlink() or (destination.exists() and info(destination).get('CFBundleIdentifier') != identity):
     parser.error('Destination is not an owned Flare preview.')
 run('codesign', '--verify', '--deep', '--strict', str(source))
+
+# Every binary must run on the oldest macOS the app promises, or the app crashes there instead of refusing to open.
+def version_tuple(text):
+    return tuple(int(part) for part in text.split('.'))
+promised = info(source).get('LSMinimumSystemVersion', '')
+if not promised:
+    parser.error('Info.plist has no LSMinimumSystemVersion.')
+too_new = []
+for binary in (p for p in source.rglob('*') if p.is_file() and not p.is_symlink() and p.stat().st_mode & 0o111):
+    build = subprocess.run(['vtool', '-show-build', str(binary)], capture_output=True, text=True).stdout
+    minimums = [line.split()[1] for line in build.splitlines() if line.strip().startswith('minos')]
+    too_new += [f'{binary.relative_to(source)} needs macOS {m}' for m in minimums if version_tuple(m) > version_tuple(promised)]
+if too_new:
+    parser.error(f'Binaries need a newer macOS than LSMinimumSystemVersion {promised}:\n  ' + '\n  '.join(too_new))
 destination.parent.mkdir(parents=True, exist_ok=True)
 staging = Path(tempfile.mkdtemp(prefix='flare-preview-package-', dir=destination.parent))
 app = staging / destination.name
