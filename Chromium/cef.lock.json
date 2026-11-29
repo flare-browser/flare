@@ -1,10 +1,10 @@
 {
-  "version": "156.0.26+g8ea0c73+chromium-156.0.8078.88",
+  "version": "158.0.6+g23f1736+chromium-158.0.8127.89",
   "platform": "macosarm64",
-  "archive": "cef_binary_156.0.26+g8ea0c73+chromium-156.0.8078.88_macosarm64.tar.bz2",
-  "url": "https://cef-builds.spotifycdn.com/cef_binary_156.0.26%2Bg8ea0c73%2Bchromium-156.0.8078.88_macosarm64.tar.bz2",
-  "size": 312254165,
-  "sha1": "6989ef3226be063ae164d1d9f0764a2f203d4cb1",
-  "sha256": "fb2b22354267e932c375cdb746355741669acf374fd7bb8e60e176b266d95d42",
+  "archive": "cef_binary_158.0.6+g23f1736+chromium-158.0.8127.89_macosarm64.tar.bz2",
+  "url": "https://cef-builds.spotifycdn.com/cef_binary_158.0.6%2Bg23f1736%2Bchromium-158.0.8127.89_macosarm64.tar.bz2",
+  "size": 317479799,
+  "sha1": "52386c197a5a8f7c41fb06ffb78773e00afa957d",
+  "sha256": "f83ae2565102d22688066189cea4e323f8a13ce808e7304f2f7879a2f8d1a393",
   "metadata": "https://cef-builds.spotifycdn.com/index.json"
 }
