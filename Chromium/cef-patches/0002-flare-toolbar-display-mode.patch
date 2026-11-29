@@ -1,11 +1,11 @@
 diff --git a/patch/patch.cfg b/patch/patch.cfg
-index 6f8b8d663..c42a34352 100644
+index bf9fbb4..9f83903 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -918,5 +918,10 @@ patches = [
-     # request context via CefPreferenceRegistrar::SetDefaultPreference.
-     # https://github.com/chromiumembedded/cef/issues/4276
-     'name': 'signin_allowed_4276',
+@@ -928,5 +928,10 @@ patches = [
+     # mac: Fix NOTREACHED with ViewsTextfieldTest.TextfieldKeyEvent.
+     # https://bugs.chromium.org/p/chromium/issues/detail?id=1467329
+     'name': 'keyboard_input',
 -  }
 +  },
 +  {
@@ -16,7 +16,7 @@ index 6f8b8d663..c42a34352 100644
  ]
 diff --git a/patch/patches/flare_toolbar_display_mode.patch b/patch/patches/flare_toolbar_display_mode.patch
 new file mode 100644
-index 000000000..8028367e0
+index 0000000..6692642
 --- /dev/null
 +++ b/patch/patches/flare_toolbar_display_mode.patch
 @@ -0,0 +1,21 @@

@@ -1,23 +1,8 @@
-From 06bc2a9b2818476aee57668c27072f4cd88857ef Mon Sep 17 00:00:00 2001
-From: Flare contributors <contributors@flare.invalid>
-Date: Fri, 30 Oct 2026 23:04:45 +0530
-Subject: [PATCH] Flare: tabbed Views-hosted Chrome browsers behind
- --flare-tabbed-views
-
----
- BUILD.gn                                      |  1 +
- .../browser/chrome/chrome_browser_delegate.cc | 28 +++++++++++++++++--
- .../browser/chrome/chrome_browser_delegate.h  |  3 ++
- .../chrome/chrome_browser_host_impl.cc        |  4 ++-
- libcef/browser/chrome/flare_tabbed_views.h      | 22 +++++++++++++++
- 5 files changed, 55 insertions(+), 3 deletions(-)
- create mode 100644 libcef/browser/chrome/flare_tabbed_views.h
-
 diff --git a/BUILD.gn b/BUILD.gn
-index dd0a558c..d9130046 100644
+index 4d5ed33..93014b2 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -561,6 +561,7 @@ source_set("libcef_static") {
+@@ -594,6 +594,7 @@ source_set("libcef_static") {
      "libcef/browser/chrome/chrome_browser_context.h",
      "libcef/browser/chrome/chrome_browser_delegate.cc",
      "libcef/browser/chrome/chrome_browser_delegate.h",
@@ -26,7 +11,7 @@ index dd0a558c..d9130046 100644
      "libcef/browser/chrome/chrome_browser_host_impl.h",
      "libcef/browser/chrome/chrome_browser_main_extra_parts_cef.cc",
 diff --git a/libcef/browser/chrome/chrome_browser_delegate.cc b/libcef/browser/chrome/chrome_browser_delegate.cc
-index 3c4eead6..0658386c 100644
+index d1a4f47..5cf1858 100644
 --- a/libcef/browser/chrome/chrome_browser_delegate.cc
 +++ b/libcef/browser/chrome/chrome_browser_delegate.cc
 @@ -13,6 +13,7 @@
@@ -37,7 +22,7 @@ index 3c4eead6..0658386c 100644
  #include "cef/libcef/browser/chrome/views/chrome_browser_view.h"
  #include "cef/libcef/browser/chrome/views/chrome_child_window.h"
  #include "cef/libcef/browser/devtools/devtools_window_runner.h"
-@@ -253,7 +254,17 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
+@@ -256,7 +257,17 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
    // CreateDevToolsBrowser should have already created the browser host.
    DCHECK(!is_devtools_popup || !opener_host_);
  
@@ -56,7 +41,7 @@ index 3c4eead6..0658386c 100644
    CHECK(platform_delegate);
  
    // Expect runtime style to match.
-@@ -261,7 +272,7 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
+@@ -264,7 +275,7 @@ void ChromeBrowserDelegate::SetAsDelegate(content::WebContents* web_contents,
  
    auto browser_info = CefBrowserInfoManager::GetInstance()->CreateBrowserInfo(
        is_devtools_popup, platform_delegate->GetBrowserConfig(),
@@ -65,7 +50,7 @@ index 3c4eead6..0658386c 100644
  
    auto request_context_impl =
        CefRequestContextImpl::GetOrCreateForRequestContext(
-@@ -404,6 +415,19 @@ bool ChromeBrowserDelegate::SupportsFramelessPictureInPicture() const {
+@@ -407,6 +418,19 @@ bool ChromeBrowserDelegate::SupportsFramelessPictureInPicture() const {
  
  std::optional<bool> ChromeBrowserDelegate::SupportsWindowFeature(
      int feature) const {
@@ -86,7 +71,7 @@ index 3c4eead6..0658386c 100644
    // Browser::PictureInPictureBrowserSupportsWindowFeature.
    if (static_cast<WindowFeatureController::WindowFeature>(feature) ==
 diff --git a/libcef/browser/chrome/chrome_browser_delegate.h b/libcef/browser/chrome/chrome_browser_delegate.h
-index 639ecc82..d7cb6ba2 100644
+index 639ecc8..d7cb6ba 100644
 --- a/libcef/browser/chrome/chrome_browser_delegate.h
 +++ b/libcef/browser/chrome/chrome_browser_delegate.h
 @@ -124,6 +124,9 @@ class ChromeBrowserDelegate : public cef::BrowserDelegate {
@@ -100,7 +85,7 @@ index 639ecc82..d7cb6ba2 100644
    mutable std::optional<bool> frameless_pip_;
  };
 diff --git a/libcef/browser/chrome/chrome_browser_host_impl.cc b/libcef/browser/chrome/chrome_browser_host_impl.cc
-index 8f0c3140..414527a9 100644
+index 959d90d..4caa16f 100644
 --- a/libcef/browser/chrome/chrome_browser_host_impl.cc
 +++ b/libcef/browser/chrome/chrome_browser_host_impl.cc
 @@ -9,6 +9,7 @@
@@ -111,7 +96,7 @@ index 8f0c3140..414527a9 100644
  #include "cef/libcef/browser/chrome/views/chrome_browser_view.h"
  #include "cef/libcef/browser/chrome/views/chrome_browser_widget.h"
  #include "cef/libcef/browser/thread_util.h"
-@@ -423,7 +424,8 @@ Browser* ChromeBrowserHostImpl::CreateBrowser(
+@@ -419,7 +420,8 @@ Browser* ChromeBrowserHostImpl::CreateBrowser(
    // documentation.
    ChromeBrowserView* chrome_browser_view = nullptr;
    if (params.browser_view) {
@@ -123,7 +108,7 @@ index 8f0c3140..414527a9 100644
        // Don't show title bar or address.
 diff --git a/libcef/browser/chrome/flare_tabbed_views.h b/libcef/browser/chrome/flare_tabbed_views.h
 new file mode 100644
-index 00000000..c1a07439
+index 0000000..36a67e7
 --- /dev/null
 +++ b/libcef/browser/chrome/flare_tabbed_views.h
 @@ -0,0 +1,22 @@
@@ -149,6 +134,3 @@ index 00000000..c1a07439
 +}  // namespace cef
 +
 +#endif  // CEF_LIBCEF_BROWSER_CHROME_FLARE_TABBED_VIEWS_H_
--- 
-2.56.0
-

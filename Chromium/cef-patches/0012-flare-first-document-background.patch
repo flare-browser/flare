@@ -1,11 +1,12 @@
 diff --git a/patch/patch.cfg b/patch/patch.cfg
-index 5d8a51278..19a0fcd80 100644
+index 169c8c8..c6b3ab6 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -941,4 +941,8 @@ patches = [
-     # Flare (--flare-tabbed-views): never show Chrome's split mini toolbar.
-     'name': 'flare_hide_split_mini_toolbar',
+@@ -947,5 +947,8 @@ patches = [
+     # Flare: native nested membership, BrowserView lifecycle and session ownership.
+     'name': 'flare_nested_live',
    },
+-
 +  {
 +    # Flare: keep the colour CEF sets on the first render widget host view.
 +    'name': 'flare_first_document_background',
@@ -13,7 +14,7 @@ index 5d8a51278..19a0fcd80 100644
  ]
 diff --git a/patch/patches/flare_first_document_background.patch b/patch/patches/flare_first_document_background.patch
 new file mode 100644
-index 000000000..5b7ebd1f2
+index 0000000..01cefc1
 --- /dev/null
 +++ b/patch/patches/flare_first_document_background.patch
 @@ -0,0 +1,33 @@

@@ -1,5 +1,5 @@
 diff --git a/libcef/browser/views/browser_view_impl.cc b/libcef/browser/views/browser_view_impl.cc
-index d2713e126..01c060668 100644
+index 720da37..bde338c 100644
 --- a/libcef/browser/views/browser_view_impl.cc
 +++ b/libcef/browser/views/browser_view_impl.cc
 @@ -9,6 +9,7 @@

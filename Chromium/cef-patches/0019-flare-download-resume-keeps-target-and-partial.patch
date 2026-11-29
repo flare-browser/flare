@@ -1,5 +1,5 @@
 diff --git a/libcef/browser/chrome/flare_downloads.cc b/libcef/browser/chrome/flare_downloads.cc
-index 4b72e06..cf870a4 100644
+index 93cf09e..ca1f103 100644
 --- a/libcef/browser/chrome/flare_downloads.cc
 +++ b/libcef/browser/chrome/flare_downloads.cc
 @@ -12,12 +12,20 @@
@@ -194,7 +194,7 @@ index 4b72e06..cf870a4 100644
 +      kFileBytesUnchecked));
 +}
 diff --git a/libcef/browser/download_manager_delegate_impl.cc b/libcef/browser/download_manager_delegate_impl.cc
-index 49dcd41..8c465e7 100644
+index 3e61892..0d4737f 100644
 --- a/libcef/browser/download_manager_delegate_impl.cc
 +++ b/libcef/browser/download_manager_delegate_impl.cc
 @@ -418,6 +418,31 @@ bool CefDownloadManagerDelegateImpl::DetermineDownloadTarget(

@@ -1,18 +1,16 @@
 diff --git a/patch/patch.cfg b/patch/patch.cfg
+index 38c5305..169c8c8 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -936,5 +936,9 @@
-   {
+@@ -947,4 +947,5 @@ patches = [
      # Flare: native nested membership, BrowserView lifecycle and session ownership.
      'name': 'flare_nested_live',
-+  },
-+  {
-+    # Flare (--flare-tabbed-views): never show Chrome's split mini toolbar.
-+    'name': 'flare_hide_split_mini_toolbar',
    },
++
  ]
 diff --git a/patch/patches/flare_hide_split_mini_toolbar.patch b/patch/patches/flare_hide_split_mini_toolbar.patch
 new file mode 100644
+index 0000000..1f2b6ab
 --- /dev/null
 +++ b/patch/patches/flare_hide_split_mini_toolbar.patch
 @@ -0,0 +1,25 @@

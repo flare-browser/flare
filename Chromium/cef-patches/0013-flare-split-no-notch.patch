@@ -1,7 +1,8 @@
 diff --git a/patch/patch.cfg b/patch/patch.cfg
+index c6b3ab6..75dd79f 100644
 --- a/patch/patch.cfg
 +++ b/patch/patch.cfg
-@@ -945,4 +945,8 @@
+@@ -951,4 +951,8 @@ patches = [
      # Flare: keep the colour CEF sets on the first render widget host view.
      'name': 'flare_first_document_background',
    },
@@ -12,6 +13,7 @@ diff --git a/patch/patch.cfg b/patch/patch.cfg
  ]
 diff --git a/patch/patches/flare_split_no_notch.patch b/patch/patches/flare_split_no_notch.patch
 new file mode 100644
+index 0000000..1a5196c
 --- /dev/null
 +++ b/patch/patches/flare_split_no_notch.patch
 @@ -0,0 +1,13 @@

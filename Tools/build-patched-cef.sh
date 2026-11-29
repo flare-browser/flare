@@ -27,9 +27,9 @@ if (( free_gb < min_free_gb )); then
 fi
 
 automate=$build/automate-git-$commit.py
-cef=$build/app/src/cef
-if [[ -e $build/app ]]; then
-  [[ -d $cef/.git ]] || { print -u2 "Incomplete or unfamiliar checkout at $build/app; inspect it or choose a new build directory."; exit 2; }
+cef=$build/chromium/src/cef
+if [[ -e $cef ]]; then
+  [[ -d $cef/.git ]] || { print -u2 "Incomplete or unfamiliar checkout at $cef; inspect it or choose a new build directory."; exit 2; }
   python3 $flare/Tools/apply-cef-patches.py $cef
 fi
 [[ -f $automate ]] || curl -fsSL -o $automate \
@@ -49,7 +49,7 @@ common=(--download-dir=$build --branch=$branch --checkout=$commit --arm64-build 
 [[ $GN_DEFINES == *symbol_level=0* ]] && common+=(--no-distrib-symbols)
 
 # Never run the updating fetch over an existing checkout. Resume only after verifying it.
-if [[ ! -e $build/app ]]; then
+if [[ ! -e $cef ]]; then
   python3 $automate $common --no-build --no-distrib
   python3 $flare/Tools/apply-cef-patches.py $cef
 fi

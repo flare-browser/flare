@@ -1,8 +1,8 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index f594f93..6ae3a61 100644
+index 5ab170f..4816608 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -569,6 +569,8 @@ source_set("libcef_static") {
+@@ -599,6 +599,8 @@ source_set("libcef_static") {
      "libcef/browser/chrome/flare_extension_commands.cc",
      "libcef/browser/chrome/flare_http_cache.cc",
      "libcef/browser/chrome/flare_extension_popup.cc",
@@ -12,7 +12,7 @@ index f594f93..6ae3a61 100644
      "libcef/browser/chrome/flare_split_actions.cc",
      "libcef/browser/chrome/chrome_browser_host_impl.cc",
 diff --git a/libcef/browser/chrome/chrome_content_browser_client_cef.cc b/libcef/browser/chrome/chrome_content_browser_client_cef.cc
-index f990219..442cade 100644
+index f98b76b..d68b608 100644
 --- a/libcef/browser/chrome/chrome_content_browser_client_cef.cc
 +++ b/libcef/browser/chrome/chrome_content_browser_client_cef.cc
 @@ -16,6 +16,7 @@
@@ -23,7 +23,7 @@ index f990219..442cade 100644
  #include "cef/libcef/browser/context.h"
  #include "cef/libcef/browser/net/throttle_handler.h"
  #include "cef/libcef/browser/net_service/cookie_manager_impl.h"
-@@ -477,6 +478,11 @@ void ChromeContentBrowserClientCef::OverrideWebPreferences(
+@@ -480,6 +481,11 @@ void ChromeContentBrowserClientCef::OverrideWebPreferences(
      base_background_color = SK_ColorTRANSPARENT;
    }
    web_contents->SetPageBaseBackgroundColor(base_background_color);
@@ -37,7 +37,7 @@ index f990219..442cade 100644
  void ChromeContentBrowserClientCef::WillCreateURLLoaderFactory(
 diff --git a/libcef/browser/chrome/flare_minimum_font.cc b/libcef/browser/chrome/flare_minimum_font.cc
 new file mode 100644
-index 0000000..3bf9e88
+index 0000000..e55be01
 --- /dev/null
 +++ b/libcef/browser/chrome/flare_minimum_font.cc
 @@ -0,0 +1,84 @@
@@ -127,7 +127,7 @@ index 0000000..3bf9e88
 +}
 diff --git a/libcef/browser/chrome/flare_minimum_font.h b/libcef/browser/chrome/flare_minimum_font.h
 new file mode 100644
-index 0000000..c004504
+index 0000000..e065c46
 --- /dev/null
 +++ b/libcef/browser/chrome/flare_minimum_font.h
 @@ -0,0 +1,19 @@
