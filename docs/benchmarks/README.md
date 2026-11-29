@@ -20,6 +20,20 @@ Two changes in 1.0.0 shortened launch, measured on the same Mac with the window 
 screen: the median of seven starts went from 0.511 s to 0.456 s. Chromium no longer clones the app at each start,
 and the default Dock icon is no longer redrawn before the first page frame.
 
+## Flare 1.0.0 and Chrome, 29 November 2026
+
+The same Mac, measured with Orbit's benchmark script, unchanged, so another browser's own method is the yardstick.
+File: [`2026-11-29-chrome.json`](2026-11-29-chrome.json).
+
+| Median | Flare 1.0.0 | Chrome 158 |
+|---|---|---|
+| Launch, to a visible window | 0.51 s | 0.31 s |
+| Memory with example.com open | 307 MB | 416 MB |
+| Memory with ten sites open | 1,952 MB | 1,483 MB (one reading; the run stopped) |
+
+Chrome starts faster and used less memory with ten sites; Flare uses about a quarter less at rest. Safari and Brave
+were not measured.
+
 ## How it measures
 
 - **Launch** runs from the moment the kernel started the process to the first window of at least 400 × 300 points
