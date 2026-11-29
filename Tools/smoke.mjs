@@ -42,7 +42,8 @@ const testLayout = layoutOnly || process.argv.includes('--layout');
 const layoutWindows = {a:randomUUID(), b:randomUUID()};
 let savedSpace, savedFavorite;
 // FLARE_BUILD_DIR selects another build, such as one against Flare's patched CEF.
-const binary = path.join(process.env.FLARE_BUILD_DIR || path.join(project,'build/app'), 'Release/Flare.app/Contents/MacOS/Flare');
+const buildDir = process.env.FLARE_BUILD_DIR || path.join(project,'build/app');
+const binary = path.join(buildDir, 'Release/Flare.app/Contents/MacOS/Flare');
 await fs.access(binary);
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'flare-chromium-smoke-'));
 const extension = path.join(root, 'extension');
@@ -1520,7 +1521,7 @@ try {
     await nativeCommand(app,'ui '+JSON.stringify({operation:'renameWorkspace',workspace:home,name:'Personal'}));
     snapshot = await layoutCommand(app,'snapshot',window);
     check(snapshot.layout.workspaces.find(w=>w.id===home).name==='Personal','SwiftUI rename publishes through the existing domain model');
-    await nativeCommand(app,'ui-snapshot '+path.join(project,'build/app/workspace-sidebar.png'));
+    await nativeCommand(app,'ui-snapshot '+path.join(buildDir,'workspace-sidebar.png'));
     const unloaded = (await layoutCommand(app,'createTab',window,{url:origin+'/saved',title:'Saved fixture',select:false})).id;
     // Refresh the typed UI from the domain before invoking a stored placeholder.
     await nativeCommand(app,'ui '+JSON.stringify({operation:'selectWorkspace',workspace:home}));
@@ -2965,9 +2966,9 @@ try {
     check(report[0].rows===4, 'sidebar lists all four native Chrome tabs');
     if (native) check(report[0].swiftui===true,'native sidebar hosts the shared Flare SwiftUI components');
     if (native) {
-      await fs.rm(path.join(project,'build/app/swiftui-sidebar.png'),{force:true});
-      await nativeCommand(app,'ui-snapshot '+path.join(project,'build/app/swiftui-sidebar.png'));
-      check((await fs.stat(path.join(project,'build/app/swiftui-sidebar.png'))).size>1000,
+      await fs.rm(path.join(buildDir,'swiftui-sidebar.png'),{force:true});
+      await nativeCommand(app,'ui-snapshot '+path.join(buildDir,'swiftui-sidebar.png'));
+      check((await fs.stat(path.join(buildDir,'swiftui-sidebar.png'))).size>1000,
         'shared SwiftUI sidebar renders a native snapshot');
       const refused = await nativeCommand(app,'ui '+JSON.stringify({operation:'close',id:2147483647}));
       check(refused[0].rows===4 && app.text.includes('sidebar action was refused'),
@@ -3145,7 +3146,7 @@ try {
   process.removeListener('SIGINT',interrupt);
   process.removeListener('SIGTERM',interrupt);
   server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
-  await fs.mkdir(path.join(project,'build/app'),{recursive:true});
+  await fs.mkdir(buildDir,{recursive:true});
   await fs.writeFile(path.join(project,`build/app/${viewsOnly?'views-raw':archiveOnly?'archive-raw':managerOnly?'manager-raw':transferOnly?'transfer-raw':closeOnly?'close-raw':workspaceOnly?'workspace-raw':'smoke-runtime'}.log`),logs.join('\n--- restart ---\n'));
   await fs.rm(root,{recursive:true,force:true});
 }
