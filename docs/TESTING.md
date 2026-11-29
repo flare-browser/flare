@@ -8,6 +8,7 @@ Run checks from the repository root on macOS with Command Line Tools installed.
 | `Tools/test-app.sh` | Shell layout bridge and shell tests (`Tests/App`), headless |
 | `Tools/test-nested-layout.sh` | Nested split engine model and ABI against a patched source tree |
 | `Tools/smoke.mjs` | Windowed runtime smoke suite for the packaged shell (opens the app) |
+| `Tools/bench.swift` | Launch time and memory against other Chromium browsers (opens windows); method and results in `docs/benchmarks/` |
 
 `Tools/test-core.sh` passes 1,272 checks after the WebKit-era sources and the tests that only exercised them were removed.
 The removed WebKit-backed integration tests (tabs, splits, Peek, logins, autofill, native extensions, downloads) have no replacement in the core suite; the Chromium shell and engine suites above cover the shell.

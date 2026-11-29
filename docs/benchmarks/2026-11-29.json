@@ -1,0 +1,49 @@
+{
+  "browsers": {
+    "Flare 1.0.0": {
+      "launchMedian": 0.567,
+      "launchSeconds": [
+        0.513,
+        0.567,
+        0.579,
+        0.563,
+        0.578,
+        0.577,
+        0.513
+      ],
+      "restMB": [
+        308.9,
+        306.5,
+        303.5
+      ],
+      "restMedianMB": 307,
+      "tabsMB": [
+        3160.1,
+        3234.6,
+        3164.8
+      ],
+      "tabsMedianMB": 3165,
+      "version": "1.0.0"
+    }
+  },
+  "machine": {
+    "chip": "Apple M3",
+    "macOS": "Version 27.2.1 (Build 26B131)",
+    "memoryGB": 16,
+    "model": "Mac15,13"
+  },
+  "measured": "2026-11-29T05:17:00Z",
+  "restPage": "https://example.com/",
+  "tabs": [
+    "https://en.wikipedia.org/wiki/Web_browser",
+    "https://developer.mozilla.org/en-US/docs/Web/HTML",
+    "https://github.com/apple/swift",
+    "https://news.ycombinator.com/",
+    "https://www.apple.com/macos/",
+    "https://docs.python.org/3/tutorial/",
+    "https://www.bbc.com/news",
+    "https://www.youtube.com/",
+    "https://www.swift.org/documentation/",
+    "https://stackoverflow.com/questions"
+  ]
+}
