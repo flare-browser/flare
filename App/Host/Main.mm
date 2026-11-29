@@ -394,9 +394,13 @@ class Runtime : public CefApp, public CefBrowserProcessHandler {
     if (processType.empty()) DisableEngineFeature(commandLine, "MacAppCodeSignClone");
     // Background work for Chrome's own UI that Flare doesn't have: per-navigation optimization hints fetched from Google, and
     // the omnibox's on-device suggestion model (Flare's command bar makes its own suggestions). Component updates that
-    // carry security data (certificate revocation, PKI metadata) are left alone.
+    // carry security data (certificate revocation, PKI metadata) are left alone. "Glic" is Gemini in Chrome: from
+    // Chromium 158 it loads a component extension with a service worker into every profile, for a panel Flare doesn't
+    // show (Flare's own Powerups use the user's model or key). kGlic is the kill switch for the feature; the extension
+    // itself is loaded by ComponentLoader::AddGlicExtension whenever ApiGlicPrivate is on, so both go.
     if (processType.empty())
-      for (const char* feature : {"OptimizationHints", "OmniboxOnDeviceHeadProviderIncognito", "OmniboxOnDeviceHeadProviderNonIncognito"})
+      for (const char* feature : {"OptimizationHints", "OmniboxOnDeviceHeadProviderIncognito", "OmniboxOnDeviceHeadProviderNonIncognito", "Glic",
+                                  "ApiGlicPrivate"})
         DisableEngineFeature(commandLine, feature);
 #if FLARE_TABBED_VIEWS_DEFAULT
     // Built against Flare's patched CEF: Flare's own single window unless --flare-no-tabbed-views asks for Chrome's.

@@ -3109,7 +3109,8 @@ try {
   app = await start(path.join(root,'profile-b'), false);
   await until(()=>app.cdp.evaluate(app.page, `document.readyState==='complete'`), 'second profile load');
   check(await app.cdp.evaluate(app.page, `localStorage.getItem('flare-proof')===null&&!document.cookie.includes('flareProof=')`), 'separate data root isolates site storage');
-  check(!(await app.cdp.targets()).some(t=>t.url.startsWith('chrome-extension://')), 'separate data root has no other profile extension');
+  const strayExtensions = (await app.cdp.targets()).filter(t=>t.url.startsWith('chrome-extension://')).map(t=>`${t.type} ${t.url}`);
+  check(strayExtensions.length===0, 'separate data root has no other profile extension'+(strayExtensions.length?`: ${strayExtensions.join(', ')}`:''));
   if (testLayout) {
     const isolated = (await layoutCommand(app,'openWindow',layoutWindows.a)).layout;
     check(isolated.workspaces.length===1 && isolated.workspaces[0].id!==savedSpace,
