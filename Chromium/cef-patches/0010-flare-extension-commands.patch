@@ -12,10 +12,10 @@ index 470c63b..41ed948 100644
      "libcef/browser/chrome/chrome_browser_host_impl.cc",
 diff --git a/libcef/browser/chrome/flare_extension_commands.cc b/libcef/browser/chrome/flare_extension_commands.cc
 new file mode 100644
-index 0000000..5a96d38
+index 0000000..a4b8a72
 --- /dev/null
 +++ b/libcef/browser/chrome/flare_extension_commands.cc
-@@ -0,0 +1,225 @@
+@@ -0,0 +1,226 @@
 +// Copyright 2026 Flare. Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +//
@@ -45,6 +45,7 @@ index 0000000..5a96d38
 +#include "extensions/browser/extension_registry.h"
 +#include "extensions/browser/permissions/active_tab_permission_granter.h"
 +#include "extensions/common/command.h"
++#include "extensions/common/event_args.h"
 +#include "extensions/common/extension.h"
 +#include "extensions/common/mojom/context_type.mojom.h"
 +
@@ -223,9 +224,9 @@ index 0000000..5a96d38
 +          extensions::ActiveTabPermissionGranter::FromWebContents(contents)) {
 +    granter->GrantIfRequested(extension);
 +  }
-+  base::ListValue args;
-+  args.Append(std::string(command));
-+  args.Append(base::Value(
++  auto args = base::MakeRefCounted<extensions::EventArgs>();
++  args->data.Append(std::string(command));
++  args->data.Append(base::Value(
 +      extensions::ExtensionTabUtil::CreateTabObject(
 +          contents,
 +          extensions::ExtensionTabUtil::GetScrubTabBehavior(
