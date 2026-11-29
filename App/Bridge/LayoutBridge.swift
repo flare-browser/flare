@@ -463,6 +463,7 @@ private final class ChromiumLayoutOwner {
         if next.quickWindowHotKey != before.quickWindowHotKey { applyQuickWindowShortcut() }
         if next.effectiveIconStyle != before.effectiveIconStyle, Thread.isMainThread, NSApp != nil, let image = ChromiumAppIcon.image(next.effectiveIconStyle) {
             MainActor.assumeIsolated { NSApp.applicationIconImage = image }
+            ChromiumAppIcon.customizedThisRun = true
         }
         return nil
     }
@@ -3264,6 +3265,8 @@ public func flareLayoutCloseSettings() {
 /// The Dock icons Flare's settings offer: the bundled Flare artwork (`Resources/*.icns`); the bundle is never modified.
 /// Sunrise, the default, is the bundle's own `Flare.icns`; the setting values stay `sunrise`, `ocean` and `monochrome`.
 enum ChromiumAppIcon {
+    /// Whether this run replaced the Dock icon, so going back to the default has to reset it.
+    nonisolated(unsafe) static var customizedThisRun = false
     static func resourceName(_ style: FlareIconStyle) -> String {
         switch style {
         case .sunrise: return "Flare"
@@ -3282,9 +3285,17 @@ enum ChromiumAppIcon {
 /// Main thread. Applies the Dock icon for a style name returned by the `appIcon` or `setAppIcon` operation.
 @_cdecl("FlareLayoutApplyAppIcon")
 public func flareLayoutApplyAppIcon(_ style: UnsafePointer<CChar>?) -> Bool {
-    guard Thread.isMainThread, NSApp != nil, let style, let value = FlareIconStyle(rawValue: String(cString: style)),
-          let image = ChromiumAppIcon.image(value) else { return false }
+    guard Thread.isMainThread, NSApp != nil, let style, let value = FlareIconStyle(rawValue: String(cString: style)) else { return false }
+    // The default icon is the bundle's own, which the Dock already shows: loading it and redrawing the Dock tile took
+    // ~23 ms on the main thread at every launch, just before the first page frame.
+    if value == .sunrise {
+        if ChromiumAppIcon.customizedThisRun { MainActor.assumeIsolated { NSApp.applicationIconImage = nil } }
+        ChromiumAppIcon.customizedThisRun = false
+        return true
+    }
+    guard let image = ChromiumAppIcon.image(value) else { return false }
     MainActor.assumeIsolated { NSApp.applicationIconImage = image }
+    ChromiumAppIcon.customizedThisRun = true
     return true
 }
 
