@@ -22,7 +22,7 @@ struct AssistantView: View {
                     .disabled(model.isLoading)
                 if model.isLoading {
                     ProgressView().controlSize(.small)
-                    Text("Asking the local model…").font(.system(size: 12)).foregroundStyle(.secondary)
+                    Text("Asking the model…").font(.system(size: 12)).foregroundStyle(.secondary)
                     Button("Cancel") { model.cancel() }
                 }
                 Spacer(minLength: 0)

@@ -157,7 +157,7 @@ private struct ChromiumAssistantView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PanelTitleBar(title: "Ask on Page", subtitle: "Ask your local model about the page in front.")
+            PanelTitleBar(title: "Ask on Page", subtitle: "Ask your AI model about the page in front.")
             VStack(alignment: .leading, spacing: 14) {
                 AskQuestionCard(model: model, onAsk: onAsk)
                 AskOutput(model: model, onAsk: onAsk)
@@ -191,7 +191,7 @@ private struct AskQuestionCard: View {
                     Text(hint).font(PanelKitType.help).foregroundStyle(PanelInk.secondary(scheme)).lineLimit(1)
                 }
                 if model.isLoading {
-                    ProgressView().controlSize(.small).accessibilityLabel("Asking the local model")
+                    ProgressView().controlSize(.small).accessibilityLabel("Asking the AI model")
                     Button("Cancel") { model.cancel() }.buttonStyle(PanelActionStyle(kind: .plain, compact: true))
                 }
                 Button("Ask") { onAsk(model.question) }
@@ -222,7 +222,7 @@ private struct AskOutput: View {
             }
             .panelSoftCard()
         } else if model.isLoading {
-            PanelEmptyBlock(symbol: "ellipsis.bubble", title: "Reading the page…", message: "Your local model is answering.")
+            PanelEmptyBlock(symbol: "ellipsis.bubble", title: "Reading the page…", message: "Your AI model is answering.")
         } else {
             PanelEmptyBlock(symbol: "text.bubble", title: "Ask anything about this page",
                             message: "Try “What are the key points?” or summarize the whole page.")

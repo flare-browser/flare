@@ -146,8 +146,6 @@ struct AppSettings: Codable, Equatable {
     var openPopupsInBackground = false
     var tidyTabsEnabled = false
     var askPageEnabled = false
-    /// Master switch for all local and remote AI models (Ask on Page, Tidy by Topic, Link Summaries, Tidy Titles by Model).
-    var aiMasterEnabled = true
     var assistantEndpoint = "http://127.0.0.1:11434"
     var assistantModel = "llama3.2"
     /// Optional protection against accidental ⌘Q. Off uses the standard immediate macOS Quit behavior.
@@ -250,7 +248,6 @@ struct AppSettings: Codable, Equatable {
         case openPopupsInBackground
         case tidyTabsEnabled
         case askPageEnabled
-        case aiMasterEnabled
         case assistantEndpoint
         case assistantModel
         case warnBeforeQuitting
@@ -325,7 +322,6 @@ init() {}
         openPopupsInBackground = (try? c.decode(Bool.self, forKey: .openPopupsInBackground)) ?? false
         tidyTabsEnabled = (try? c.decode(Bool.self, forKey: .tidyTabsEnabled)) ?? false
         askPageEnabled = (try? c.decode(Bool.self, forKey: .askPageEnabled)) ?? false
-        aiMasterEnabled = (try? c.decode(Bool.self, forKey: .aiMasterEnabled)) ?? true
         assistantEndpoint = (try? c.decode(String.self, forKey: .assistantEndpoint)) ?? "http://127.0.0.1:11434"
         assistantModel = (try? c.decode(String.self, forKey: .assistantModel)) ?? "llama3.2"
         warnBeforeQuitting = (try? c.decode(Bool.self, forKey: .warnBeforeQuitting)) ?? false

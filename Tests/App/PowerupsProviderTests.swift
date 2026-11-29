@@ -62,7 +62,7 @@ func runPowerupsProviderTests() {
     let assistant = ppSource("Sources/Core/Assistant.swift"), client = ppSource("Sources/Models/AssistantModel.swift"), pane = ppSource("App/Settings/SettingsPowerupsPane.swift")
     check(client.contains("AssistantRequest.make(target:") && client.contains("Keychain.read"), "powerups provider: the client chooses the provider at one point and reads the key from the Keychain")
     check(!assistant.contains("assistantApiKey") && !ppSource("Sources/Core/Settings.swift").lowercased().contains("apikey"), "powerups provider: no key field in settings")
-    check(pane.contains("SecureField") && pane.contains("Keychain.write") && pane.contains("stored in the macOS Keychain and sent only to the provider you choose"),
-          "powerups provider: the pane has a SecureField with Save/Remove and the Keychain note")
+    check(pane.contains("SecureField") && pane.contains("Keychain.write") && pane.contains("Stored in the macOS Keychain and sent only to") && pane.contains("Button(\"Remove Key\")"),
+          "powerups provider: the pane has a SecureField with Save, Remove Key once one is saved, and the Keychain note")
     check(!pane.contains("@State "), "powerups provider: no @State in the pane")
 }

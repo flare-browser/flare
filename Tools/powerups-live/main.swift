@@ -13,7 +13,7 @@ var failed = false
 Task { @MainActor in
     var record: [String: Any] = ["model": chosenModel, "endpoint": AssistantDefaults.endpoint,
                                "scope": "Synthetic fixture text and real local inference; no website authentication or GUI acceptance."]
-    let installed = await BrowserState.installedLocalModels(endpoint: AssistantDefaults.endpoint)
+    let installed = await AssistantClient.installedModels(endpoint: AssistantDefaults.endpoint)
     switch installed {
     case .failure(let error): record["setupError"] = error.localizedDescription; failed = true
     case .success(let models):
@@ -41,7 +41,7 @@ Task { @MainActor in
             TabRecord(id: UUID(), url: "https://www.nps.gov/yose/planyourvisit/campgrounds.htm", title: "Yosemite campground reservations")
         ]
         let tidyStart = ProcessInfo.processInfo.systemUptime
-        let tidy = await BrowserState.generateWithLocalModel(endpoint: AssistantDefaults.endpoint, model: chosenModel,
+        let tidy = await AssistantClient.generateWithLocalModel(endpoint: AssistantDefaults.endpoint, model: chosenModel,
                                                             system: TopicTidying.instructions, prompt: TopicTidying.prompt(tabs))
         switch tidy {
         case .failure(let error): record["topicError"] = error.localizedDescription; failed = true
@@ -53,7 +53,7 @@ Task { @MainActor in
         }
         let summary = LinkSummaryModel()
         summary.fetch = { _ in .success("<title>Aurora release plan</title><p>" + facts + "</p>") }
-        summary.generate = { system, prompt in await BrowserState.generateWithLocalModel(endpoint: AssistantDefaults.endpoint, model: chosenModel, system: system, prompt: prompt) }
+        summary.generate = { system, prompt in await AssistantClient.generateWithLocalModel(endpoint: AssistantDefaults.endpoint, model: chosenModel, system: system, prompt: prompt) }
         let summaryStart = ProcessInfo.processInfo.systemUptime
         summary.request("https://example.com/flare-synthetic-fixture")
         while case .loading = summary.phase { try? await Task.sleep(nanoseconds: 20_000_000) }

@@ -1339,7 +1339,7 @@ do {
     check(ok(owner!.request("undoTidy", window, ["id": space.uuidString])) && order() == ids && current().visibleTopics.isEmpty, "Undo restores both order and topic sections")
 
     // The model is unavailable or answers nonsense: grouped by website, with the reason.
-    for (reply, reason) in [(Result<String, AssistantError>.failure(.unreachable), "Couldn't reach the local model"), (.success("no json here"), "the local model's answer wasn't usable")] {
+    for (reply, reason) in [(Result<String, AssistantError>.failure(.unreachable), "Couldn't reach the local model"), (.success("no json here"), "the AI model's answer wasn't usable")] {
         notices = []
         stub(reply)
         _ = tidy()

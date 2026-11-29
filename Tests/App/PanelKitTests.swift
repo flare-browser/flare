@@ -17,7 +17,10 @@ func runPanelKitTests() {
     for other in ["#FF8A00", "#8F61D9", "#0057FF", "#00E5A0", "#4F9DDE"] {
         check(!PanelPalette.isRed(PanelRGB(hex: UInt32(other.dropFirst(), radix: 16)!)), "\(other) is not red")
     }
-    check(PanelPalette.accent(for: theme(["#E5192F", "#C8102E"])) == PanelPalette.fallback, "a theme of reds only gets the calm blue")
+    let warm = PanelPalette.accent(for: theme(["#E5192F", "#C8102E"]))
+    check(warm != PanelPalette.fallback && !PanelPalette.isRed(warm) && abs(warm.hsb.h - PanelPalette.warmAmberHue) < 0.01 && warm.r > warm.b,
+          "a theme of reds only gets a calm amber of its own warm family, not blue and not red")
+    check(PanelPalette.fill(warm).contrast(with: .white) >= 4.5, "white text on the amber fill reads at 4.5:1")
     let skipped = PanelPalette.accent(for: theme(["#E5192F", "#0057FF"]))
     check(!PanelPalette.isRed(skipped) && skipped.b > skipped.r, "a red first colour is skipped for the next non-red one")
     check(PanelPalette.accent(for: theme(["#808080", "#2A2A2A"])) == PanelPalette.neutral, "a grey theme gets the neutral slate")

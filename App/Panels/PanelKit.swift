@@ -87,13 +87,18 @@ enum PanelPalette {
     }
 
     /// The panel accent for a Space theme: its first colour that is neither red nor grey, calmed. A theme of reds only gets
-    /// the calm blue; a theme of greys only gets the slate.
+    /// a calm amber of the same warm family (blue clashed with a red or ember Space, and red itself reads as "danger");
+    /// a theme of greys only gets the slate.
     static func accent(for theme: WorkspaceTheme?) -> PanelRGB {
         guard let theme else { return fallback }
         let colors = theme.sanitized().points.compactMap { WorkspaceTheme.rgb($0.hex) }.map { PanelRGB($0.r, $0.g, $0.b) }
         if let pick = colors.first(where: { !isRed($0) && !isGrey($0) }) { return calm(pick) }
-        return colors.contains(where: { !isGrey($0) }) ? fallback : neutral
+        if let red = colors.first(where: { !isGrey($0) }) { return calm(PanelRGB(h: warmAmberHue, s: max(red.hsb.s, 0.5), v: red.hsb.v)) }
+        return neutral
     }
+
+    /// The hue an all-red theme's accent takes: amber, far enough from red (`isRed` stops at 18°) not to look destructive.
+    static let warmAmberHue = 32.0 / 360
 
     /// The accent as a fill under white text: darkened until white reads at 4.5:1.
     static func fill(_ accent: PanelRGB) -> PanelRGB {

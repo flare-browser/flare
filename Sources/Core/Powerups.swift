@@ -18,12 +18,12 @@ enum Powerup: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .tidyTabs: return "Click ✦ beside your Space name to group today’s tabs by website, or by topic with your local model. Undo anytime."
-        case .instantLinks: return "Press ⇧↩ in the command bar to open the top result directly. Separate searches with semicolons, or type “folder of …” to gather results with your local model."
-        case .linkPreviews: return "Hold ⇧ over a link for a short summary from your local model, or preview automatically on the sites below. The page loads without your cookies."
+        case .tidyTabs: return "Click ✦ beside your Space name to group today’s tabs by website, or by topic with your AI model. Undo anytime."
+        case .instantLinks: return "Press ⇧↩ in the command bar to open the top result directly. Separate searches with semicolons, or type “folder of …” to gather results with your AI model."
+        case .linkPreviews: return "Hold ⇧ over a link for a short summary from your AI model, or preview automatically on the sites below. The page loads without your cookies."
         case .tidyTitles: return "Pinned tabs and Favorites get shorter, cleaner names. Names you typed yourself are never changed."
         case .tidyDownloads: return "Files called “download.pdf” are renamed after their page. Restore the original from Library ▸ Downloads."
-        case .askPage: return "Press ⌘F, then ask about the page or request a summary. Answers come from your local model."
+        case .askPage: return "Press ⌘F, then ask about the page or request a summary. Answers come from your AI model."
         }
     }
 

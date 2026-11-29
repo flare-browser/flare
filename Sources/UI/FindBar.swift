@@ -41,7 +41,7 @@ struct FindBar: View {
                 .modifier(keys(.next))
             if find.canAskPage {
                 Button("Ask on Page") { find.askPage() }.controlSize(.small)
-                    .help("Ask a question about this page using your local model")
+                    .help("Ask a question about this page using your AI model")
             }
             Button("Done") { find.close() }.controlSize(.small).frame(minHeight: 28).accessibilityLabel("Close find bar")
                 .modifier(keys(.done))

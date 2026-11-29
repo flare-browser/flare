@@ -199,13 +199,13 @@ struct ChromiumPowerupsPane: View {
         ChromiumSettingsScroll(model: model) {
             ChromiumPowerupBanner(monochrome: model.values.monochromeInterface)
             master
-            ChromiumSettingsGroupTitle(title: "Helpers", detail: "Turn each one on or off.")
+            ChromiumSettingsGroupTitle(title: "Helpers")
             features
             ChromiumSettingsGroupTitle(title: "Refinements", detail: "Extra choices for the helpers above.")
             linkPreviews
             smartNaming
             tidyOptions
-            ChromiumSettingsGroupTitle(title: "AI provider", detail: "The model that powers previews, Ask on Page and topic grouping.")
+            ChromiumSettingsGroupTitle(title: "AI provider", detail: "Link Previews, Ask on Page, topic grouping and title refinement use this model.")
             localModel
         }
     }
@@ -219,8 +219,6 @@ struct ChromiumPowerupsPane: View {
                 }
                 .buttonStyle(PanelActionStyle(kind: .secondary))
             }
-            PanelGroupDivider(tiled: false)
-            ChromiumSettingsToggle(title: "Master AI Switch", subtitle: "Immediately silences all local LLM operations (Ask on Page, Tidy by Topic, Link Summaries).", isOn: model.binding(\.aiMasterEnabled))
         }
     }
 
@@ -266,7 +264,7 @@ struct ChromiumPowerupsPane: View {
     }
 
     private var localModel: some View {
-        PanelGroup(footer: "Link Previews, Ask on Page and topic grouping use this model. Turning them on sends nothing; the model is contacted when you use them.") {
+        PanelGroup(footer: "Turning a helper on sends nothing; the model is contacted only when you use one.") {
             ChromiumLocalModelFields(model: model)
         }
     }
@@ -328,7 +326,7 @@ private struct ChromiumLocalModelFields: View {
             PanelGroupDivider()
             if provider == .local || provider == .custom { localServerRow; PanelGroupDivider() }
             modelRow
-            if provider != .local { PanelGroupDivider(); keyRow; PanelGroupDivider(); keyNote }
+            if provider != .local { PanelGroupDivider(); keyRow }
         }
         .onAppear {
             endpoint.text = (provider == .local || provider == .custom) && !pickedCustom.value ? model.values.assistantEndpoint : ""
@@ -337,25 +335,24 @@ private struct ChromiumLocalModelFields: View {
         }
     }
 
-    private var keyNote: some View {
-        Text("Your key is stored in the macOS Keychain and sent only to the provider you choose.")
-            .font(PanelKitType.rowDetail).foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, PanelKitMetric.rowPadding).padding(.vertical, 10)
-    }
-
     private var keyRow: some View {
-        PanelItemRow(title: "API key", subtitle: keySaved.value ? "A key is saved in the Keychain." : "No key saved.", symbol: "key") {
+        PanelItemRow(title: "API key", subtitle: keySaved.value ? "Saved in the macOS Keychain; sent only to \(provider.title)." : "Stored in the macOS Keychain and sent only to \(provider.title).", symbol: "key") {
             HStack(spacing: 8) {
-                SecureField("Paste API key", text: $apiKey.text).textFieldStyle(.roundedBorder).frame(width: 160)
-                    .accessibilityLabel("API key")
-                Button("Save") { saveKey() }.buttonStyle(PanelActionStyle(kind: .secondary))
-                    .disabled(keyAccount == nil || apiKey.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Remove") { removeKey() }.buttonStyle(PanelActionStyle(kind: .secondary))
-                    .disabled(keyAccount == nil || !keySaved.value)
+                if keySaved.value {
+                    Button("Remove Key") { removeKey() }.buttonStyle(PanelActionStyle(kind: .secondary))
+                        .disabled(keyAccount == nil)
+                } else {
+                    SecureField("Paste API key", text: $apiKey.text).textFieldStyle(.roundedBorder).frame(width: 200)
+                        .accessibilityLabel("API key")
+                        .onSubmit { if canSaveKey { saveKey() } }
+                    Button("Save") { saveKey() }.buttonStyle(PanelActionStyle(kind: .secondary))
+                        .disabled(!canSaveKey)
+                }
             }
         }
     }
+
+    private var canSaveKey: Bool { keyAccount != nil && !apiKey.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     private var modelRow: some View {
         PanelItemRow(title: provider == .local ? "Installed model" : "Model", symbol: "cpu", problem: modelProblem) {

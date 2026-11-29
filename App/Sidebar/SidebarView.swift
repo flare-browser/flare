@@ -2206,8 +2206,8 @@ struct ChromiumTodayDivider: View {
     static func tidyHelp(_ plan: Plan, byTopic: Bool) -> String {
         if plan.tidy == .undo { return "Restore the order from before tidying" }
         guard plan.canTidy else { return "Tidy Tabs needs two or more of today's tabs" }
-        return byTopic ? "Tidy Tabs: group today's tabs by topic with your local model, or by website if it is unavailable"
-            : "Tidy Tabs: group today's tabs by website (Settings, Powerups: Group by topic uses your local model)"
+        return byTopic ? "Tidy Tabs: group today's tabs by topic with your AI model, or by website if it is unavailable"
+            : "Tidy Tabs: group today's tabs by website (Settings, Powerups: Group by topic uses your AI model)"
     }
     /// The visible words of the two actions. They are also the accessibility labels (so Voice Control can say what it sees); the
     /// fuller tooltip sentence is the accessibility hint.

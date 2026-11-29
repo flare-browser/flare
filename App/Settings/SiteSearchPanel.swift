@@ -282,7 +282,7 @@ final class ChromiumSiteSearchWindow: NSObject, NSWindowDelegate {
 /// The Site Search window's words, pure.
 enum ChromiumSiteSearchCopy {
     static let windowTitle = "Command Bar and Assistant"
-    static let subtitle = "Keyword searches for the command bar, and the local model Powerups use."
+    static let subtitle = "Keyword searches for the command bar, and the AI model Powerups use."
     static let assistantFooter = "Ask on Page, link summaries and topic Tidy Tabs use this model on your Mac; nothing is sent until you use one. Only http://127.0.0.1, http://localhost and http://[::1] are accepted."
     static let searchesFooter = "In the command bar, type a keyword, then Space or Tab, then your search."
 

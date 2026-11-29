@@ -138,15 +138,15 @@ private final class ChromiumLayoutOwner {
         let generation = titleGeneration
         let endpoint = settings.assistantEndpoint, name = settings.assistantModel
         let generate = chromiumLocalModel
-        announce(window, "Refining \(pages.count) title\(pages.count == 1 ? "" : "s") with your local model…")
+        announce(window, "Refining \(pages.count) title\(pages.count == 1 ? "" : "s") with your AI model…")
         titleTask = Task { @MainActor [weak self] in
             let reply = await generate(endpoint, name, TitleRefinement.instructions, TitleRefinement.prompt(pages))
             guard !Task.isCancelled, let self, self.titleGeneration == generation, self.settings.tidyTitlesByModel else { return }
             self.titleTask = nil
             var refined: [UUID: String]?
-            var reason = "your local model is unavailable"
+            var reason = "your AI model is unavailable"
             switch reply {
-            case .success(let text): refined = TitleRefinement.parse(text, pages: pages); reason = "your local model's answer wasn't usable"
+            case .success(let text): refined = TitleRefinement.parse(text, pages: pages); reason = "your AI model's answer wasn't usable"
             case .failure(let error): reason = error.errorDescription ?? reason
             }
             let current = (refined ?? [:]).filter { id, _ in
@@ -163,7 +163,7 @@ private final class ChromiumLayoutOwner {
                 }
             } catch { return self.announce(window, "Titles were not refined: \(error.localizedDescription)", failed: true) }
             self.titleUndo[space] = (self.titleUndo[space] ?? [:]).filter { stored[$0.key] == nil }.merging(stored) { _, new in new }
-            self.announce(window, "Refined \(stored.count) title\(stored.count == 1 ? "" : "s") with your local model. Undo is in the sidebar.")
+            self.announce(window, "Refined \(stored.count) title\(stored.count == 1 ? "" : "s") with your AI model. Undo is in the sidebar.")
         }
     }
     /// Asks the local model for topic groups and applies them as one reorder (Undo restores order and topics). If the model
@@ -185,9 +185,9 @@ private final class ChromiumLayoutOwner {
                 return self.announce(window, "Tabs changed while tidying; nothing was moved.")
             }
             var groups: [TopicTidying.Group]?
-            var reason = "the local model is unavailable"
+            var reason = "the AI model is unavailable"
             switch reply {
-            case .success(let text): groups = TopicTidying.parse(text, tabs: tabs, maxBadFraction: TopicTidying.maxBadFraction); reason = "the local model's answer wasn't usable"
+            case .success(let text): groups = TopicTidying.parse(text, tabs: tabs, maxBadFraction: TopicTidying.maxBadFraction); reason = "the AI model's answer wasn't usable"
             case .failure(let error): reason = error.errorDescription ?? reason
             }
             guard let groups else {
@@ -298,11 +298,11 @@ private final class ChromiumLayoutOwner {
             func fail(_ reason: String) { self.announce(window, "No folder was created: \(reason)", failed: true) }
             let text: String
             switch reply {
-            case .failure(let error): return fail(error.errorDescription ?? "the local model didn't answer.")
+            case .failure(let error): return fail(error.errorDescription ?? "the AI model didn't answer.")
             case .success(let value): text = value
             }
             guard let plan = ResultFolderRequest.parse(text, subject: subject) else {
-                return fail("the local model didn't suggest at least two usable searches.")
+                return fail("the AI model didn't suggest at least two usable searches.")
             }
             let items = plan.queries.compactMap { query in InstantLink.url(for: query).map { (query: query, url: $0) } }
             guard items.count == plan.queries.count, self.document.layout.workspace(workspace) != nil else {
@@ -315,7 +315,7 @@ private final class ChromiumLayoutOwner {
             let now = self.windows[window]?.projecting(self.document.layout)
             let stayed = now?.selectedID == tabAtRequest && now?.selectedWorkspaceID == workspace
             let pages = folder.flatMap { self.document.layout.folder($0)?.children.pages.map(\.id) } ?? []
-            self.announce(window, "Created “\(plan.title)” with \(items.count) links from your local model's searches.", open: stayed ? pages.first : nil, openAll: stayed ? pages : [])
+            self.announce(window, "Created “\(plan.title)” with \(items.count) links from your AI model's searches.", open: stayed ? pages.first : nil, openAll: stayed ? pages : [])
         }
     }
     /// Flare's settings as they apply in `workspace`: its profile's own choices over Flare's. Private windows use Flare's.
@@ -836,7 +836,7 @@ private final class ChromiumLayoutOwner {
             var result = ChromiumLayoutReply(ok: true)
             if let subject = ResultFolderRequest.subject(in: text) {
                 startResultFolder(subject: subject, window: window, workspace: workspace)
-                result.feedback = "Asking your local model for links about “\(subject)”…"
+                result.feedback = "Asking your AI model for links about “\(subject)”…"
                 return result
             }
             switch InstantLink.batch(text) {
