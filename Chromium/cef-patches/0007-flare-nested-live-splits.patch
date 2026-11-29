@@ -819,7 +819,7 @@ index 0000000..eb31fbb
 ++  if (previous_index != GetIndexOfTab(incoming))
 ++    SendMoveNotificationForTab(previous_index, GetIndexOfTab(incoming), incoming, selection);
 ++  else
-++    OnChange(TabStripModelChange(), selection);
+++    OnChange(TabStripModelChange(TabStripModelChange::SelectionOnly()), selection);
 ++  if (dissolve_source)
 ++    NotifySplitTabRemoved(source, previous_source,
 ++        SplitTabChange::SplitTabRemoveReason::kSplitTabRemoved);
