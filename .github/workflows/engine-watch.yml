@@ -1,0 +1,21 @@
+name: Engine watch
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner's own Node is enough: the watcher uses fetch and node:test only.
+      - run: node --test Tools/engine-watch.test.mjs
+      - run: node Tools/engine-watch.mjs --issue
+        env:
+          GH_TOKEN: ${{ github.token }}

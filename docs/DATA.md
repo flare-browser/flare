@@ -43,3 +43,15 @@ name their own folder with `--flare-data-root` (the headless store tests use `FL
   shows a notice. When it next saves, it first copies the unreadable file to `session.preserved-<time>.json` (or
   `settings.preserved-<time>.json`). So the bytes are kept, but the live file is replaced by the new one.
 - Save failures appear as a dismissible notice in the sidebar.
+
+## Backing up and restoring a profile
+
+Back up before an engine upgrade or any risky change. Quit Flare first; both scripts refuse to run while it is open.
+
+- `Tools/backup-profile.sh` zips the packaged app's data root (`~/Library/Application Support/FlareChromiumPreview`) into
+  `~/Library/Application Support/Flare Backups/` and keeps the newest 5 archives. Use `--data-root PATH` for a development root.
+- `Tools/restore-profile.sh <archive>` (or `--latest`) unpacks an archive. It never deletes the current profile: it moves it to
+  `<root>.before-restore-<timestamp>` and prints the command to undo.
+
+Saved passwords and cookies are encrypted with the "Flare Safe Storage" Keychain item, which is not in the archive.
+A restore works on the same Mac and user account. On another Mac those secrets will not decrypt.
